@@ -172,6 +172,47 @@ class VidiVpnService : VpnService() {
             context.applicationContext.stopService(Intent(context, VidiVpnService::class.java))
         }
 
+        /** Confirm the effective tunnel before acknowledging developer state. */
+        suspend fun applyDeveloperSettings(context: Context, settings: com.vidi.android.data.api.DevSettings) {
+            if (settings.dev_mode) {
+                stopMonitoring(context)
+                kotlinx.coroutines.withTimeout(15_000) {
+                    while (connectionState.value) kotlinx.coroutines.delay(50)
+                }
+                return
+            }
+            val expected = installedDeveloperExclusions(context, settings.stealth_mode, settings.hidden_packages.toSet())
+            val active = activeService
+            if (active != null && connectionState.value && active.appliedDeveloperExclusions == expected) return
+            active?.let {
+                it.cachedStealthActive = settings.stealth_mode
+                it.cachedHiddenPackages = settings.hidden_packages.toSet()
+            }
+            restartMonitoring(context)
+            kotlinx.coroutines.withTimeout(15_000) {
+                while (!connectionState.value || activeService?.appliedDeveloperExclusions != expected) {
+                    kotlinx.coroutines.delay(50)
+                    // A newly created service may initially see old collector values.
+                    // Reapply only once it has established with the wrong snapshot.
+                    activeService?.let { service ->
+                        if (connectionState.value && service.appliedDeveloperExclusions != expected) {
+                            service.cachedStealthActive = settings.stealth_mode
+                            service.cachedHiddenPackages = settings.hidden_packages.toSet()
+                            restartMonitoring(context)
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun installedDeveloperExclusions(context: Context, stealth: Boolean, packages: Set<String>): Set<String> =
+            StealthVpnPolicy.builderExclusions(stealth, packages, context.packageName).filterTo(mutableSetOf()) { pkg ->
+                try {
+                    context.packageManager.getApplicationInfo(pkg, android.content.pm.PackageManager.ApplicationInfoFlags.of(0))
+                    true
+                } catch (_: android.content.pm.PackageManager.NameNotFoundException) { false }
+            }
+
         internal fun markMonitoringNotExpected(context: Context) {
             VpnMonitoringExpectation.setExpected(context, false)
             VpnRecoveryWorker.cancel(context)
@@ -327,6 +368,7 @@ class VidiVpnService : VpnService() {
     private var cachedStealthActive = false
     @Volatile
     private var cachedHiddenPackages: Set<String> = emptySet()
+    @Volatile private var appliedDeveloperExclusions: Set<String>? = null
     private lateinit var connectivityManager: ConnectivityManager
     private val browserPackageRegistry by lazy { BrowserPackageRegistry(packageManager) }
     private val enforcementRuntime by lazy { EnforcementRuntime.get(this) }
@@ -662,14 +704,11 @@ class VidiVpnService : VpnService() {
             lifecycle.currentRuntime()?.active == true
         ) return
 
-        val exclusions = StealthVpnPolicy.builderExclusions(
-            stealthActive = cachedStealthActive,
-            hiddenPackages = cachedHiddenPackages,
-            selfPackage = packageName,
-        )
+        val exclusions = installedDeveloperExclusions(this, cachedStealthActive, cachedHiddenPackages)
 
         val vpnInterface = establishTunnel(ipv6 = true, exclusions)
             ?: establishTunnel(ipv6 = false, exclusions)
+        if (vpnInterface != null) appliedDeveloperExclusions = exclusions
         if (vpnInterface == null) {
             Log.e("VidiVpn", "VPN interface establishment returned null")
             _connectionState.value = false

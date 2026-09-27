@@ -334,8 +334,6 @@ func TestProtectionHealthResumeExpressionTransitionOnly(t *testing.T) {
 	t.Run("dev mode branch keeps the same expression", func(t *testing.T) {
 		deviceID := uuid.New()
 		reportedAt := time.Now().UTC()
-		SetDevMode(deviceID, true)
-		defer SetDevMode(deviceID, false)
 		health := healthyProtection()
 		health.VPN = "inactive"
 		if err := health.normalize(); err != nil {

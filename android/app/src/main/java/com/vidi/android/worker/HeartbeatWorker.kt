@@ -103,6 +103,14 @@ class HeartbeatWorker(
             val outcome = checkinOutcomeFor(response.code(), response.isSuccessful)
             when (outcome) {
                 CheckinOutcome.SUCCESS -> {
+                    try {
+                        DevSettingsRepository(applicationContext).reconcile()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // The next authenticated heartbeat retries the latest state.
+                        Log.w("HeartbeatWorker", "Developer state reconciliation pending")
+                    }
                     val data = response.body()?.data
                     val dnsStatus = data?.dns_status
                     if (dnsStatus != null) {

@@ -90,6 +90,12 @@ func newIncidentFixture(t *testing.T) incidentFixture {
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, string(remediationDDL))
 	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `ALTER TABLE devices ADD dev_portal_blocked boolean NOT NULL DEFAULT false`)
+	require.NoError(t, err)
+	developerDDL, err := os.ReadFile("../../../admin/alembic/versions/62c0e91a4d73_developer_controls.sql")
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, string(developerDDL))
+	require.NoError(t, err)
 	for id, role := range map[uuid.UUID]string{f.teacher: "teacher", f.other: "teacher", f.dev: "dev", f.student: "student", f.otherStudent: "student"} {
 		_, err = pool.Exec(ctx, `INSERT INTO users(id,role,name,surname)VALUES($1,$2,'Test','Student')`, id, role)
 		require.NoError(t, err)
@@ -101,6 +107,12 @@ func newIncidentFixture(t *testing.T) incidentFixture {
 	_, err = pool.Exec(ctx, `INSERT INTO devices(id,student_id,name) VALUES($1,$2,'Tablet'),($3,$4,'Other Tablet')`, f.device, f.student, f.otherDevice, f.otherStudent)
 	require.NoError(t, err)
 	return f
+}
+func (f incidentFixture) enableDevMode(t *testing.T) {
+	t.Helper()
+	_, err := f.pool.Exec(f.ctx, `INSERT INTO dev_device_state(device_id,desired)
+ VALUES($1,'{"dev_mode":true,"bypass_blocking":false,"stealth_mode":false,"hidden_packages":[]}')`, f.device)
+	require.NoError(t, err)
 }
 func (f incidentFixture) observe(t *testing.T, o IncidentObservation) uuid.UUID {
 	t.Helper()

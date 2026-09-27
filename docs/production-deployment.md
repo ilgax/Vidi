@@ -87,6 +87,15 @@ The separate Play AAB upload key is configured independently; its certificate
 must be provided as `ANDROID_PLAY_UPLOAD_CERT_SHA256` and is never compared to
 the direct APK certificate.
 
+Android dev-portal passkeys also need this same release fingerprint in the
+production server's `/opt/vidi/.env` as `ANDROID_RELEASE_CERT_SHA256`. It is a
+public certificate fingerprint, not private key material. Admin uses it to
+publish the RP domain's Digital Asset Links statement and to derive the only
+accepted release-app WebAuthn origin. Keep it identical to the repository secret
+used by the signed-APK verification job. Use a separate RP and runtime for debug
+signing identities; never add them to production. See
+[Developer controls](developer-controls.md) for app association and migration details.
+
 Get the host fingerprint from a trusted administrator or, when provisioning the server, with:
 
 ```bash

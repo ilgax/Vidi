@@ -287,6 +287,10 @@ SELECT EXISTS (
       AND ((table_name = 'enrollment_tokens'
             AND column_name IN ('target_platform', 'ios_dns_config', 'ios_dns_source', 'dns_credential_nonce', 'dns_credential_hash', 'dns_credential_created_at'))
            OR (table_name = 'devices' AND column_name IN ('ios_dns_config','dns_credential_hash','dns_credential_created_at','dns_credential_last_used_at')))
+) AND (
+    SELECT count(*) = 6 FROM information_schema.tables
+    WHERE table_schema = current_schema() AND table_name IN
+    ('dev_auth_policy','dev_auth_transactions','dev_portal_sessions','dev_control_elevations','dev_device_state','dev_control_audit')
 )`
 
 // CheckRequiredSchema verifies the minimum Alembic-owned schema required by
@@ -302,7 +306,7 @@ func CheckRequiredSchema(ctx context.Context) error {
 		return fmt.Errorf("check required application schema: %w", err)
 	}
 	if !ready {
-		return fmt.Errorf("required application schema is not migrated: devices.removed_at or enrollment DNS snapshot columns are missing")
+		return fmt.Errorf("required application schema is not migrated: device/enrollment columns or developer controls tables are missing; run Admin alembic upgrade head")
 	}
 	return nil
 }

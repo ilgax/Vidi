@@ -258,7 +258,6 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 	if reactivated {
 		deviceToStudentCache.Delete(deviceID)
-		SetDevMode(deviceID, false)
 	}
 	slog.Info("device enrollment transaction committed", "udid", udid, "student_id", studentID, "device_id", deviceID, "request_id", requestID)
 

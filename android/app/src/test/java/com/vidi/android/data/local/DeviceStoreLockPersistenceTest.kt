@@ -20,6 +20,25 @@ import org.junit.Test
 
 class DeviceStoreLockPersistenceTest {
     @Test
+    fun developerSettingsApplyAtomicallyAndSurviveRestartWithoutRollback() = runBlocking {
+        val backing = InMemoryPreferencesDataStore()
+        val store = DeviceStore(backing)
+        val desired = com.vidi.android.data.api.DevSettings(true, true, true, listOf("com.example.b", "com.example.a", "com.example.b"))
+        store.applyDevSettings(11, desired)
+        assertTrue(store.devModeFlow.first())
+        assertTrue(store.bypassBlockingFlow.first())
+        assertTrue(store.stealthModeFlow.first())
+        assertEquals(setOf("com.example.a", "com.example.b"), store.hiddenScreenTimePackagesFlow.first())
+        val restarted = DeviceStore(backing)
+        assertEquals(11L, restarted.devSettingsRevisionFlow.first())
+        assertTrue(runCatching { restarted.applyDevSettings(10, desired.copy(dev_mode = false)) }.isFailure)
+        assertTrue(restarted.readDevSettings().dev_mode)
+        restarted.applyDevSettings(12, com.vidi.android.data.api.DevSettings())
+        assertEquals(com.vidi.android.data.api.DevSettings(), restarted.readDevSettings())
+        assertEquals(12L, restarted.devSettingsRevisionFlow.first())
+    }
+
+    @Test
     fun newerRevisionWinsConcurrentOutOfOrderCommands() = runBlocking {
         val backingStore = InMemoryPreferencesDataStore()
         val store = DeviceStore(backingStore)

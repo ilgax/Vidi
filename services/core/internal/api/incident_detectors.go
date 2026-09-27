@@ -203,7 +203,7 @@ func ReconcileIncidents(ctx context.Context) error {
 		now := time.Now().UTC()
 		for _, d := range batch {
 			cursor = d.id
-			if IsDevMode(d.id) {
+			if IsDevMode(ctx, d.id) {
 				continue
 			}
 			if d.removed != nil {
@@ -396,7 +396,6 @@ func markDeviceRemoved(ctx context.Context, device, student uuid.UUID, source st
 		return err
 	}
 	deviceToStudentCache.Delete(device)
-	SetDevMode(device, false)
 	if err = closeRemovedDeviceIncidents(ctx, device); err != nil {
 		return err
 	}

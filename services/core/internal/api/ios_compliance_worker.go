@@ -160,7 +160,7 @@ func reconcileComplianceEnrollment(ctx context.Context, keys complianceKeys, now
 		if _, err = tx.Exec(ctx, `UPDATE ios_compliance_enrollments SET reconcile_at=$3 WHERE device_id=$1 AND generation=$2`, device, generation, now.Add(20*time.Second)); err != nil {
 			return err
 		}
-		if IsDevMode(device) && !ended {
+		if IsDevMode(ctx, device) && !ended {
 			_, err = tx.Exec(ctx, `UPDATE ios_compliance_enrollments SET was_monitored=false,freshness='bypassed' WHERE device_id=$1 AND generation=$2`, device, generation)
 			return err
 		}

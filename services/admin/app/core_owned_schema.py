@@ -28,6 +28,12 @@ def include_object(
                 "device_operation_receipts",
                 "device_operation_commands",
                 "mdm_inventory_receipts",
+                "dev_auth_policy",
+                "dev_auth_transactions",
+                "dev_portal_sessions",
+                "dev_control_elevations",
+                "dev_device_state",
+                "dev_control_audit",
             }
             or (
                 kind == "column"

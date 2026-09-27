@@ -32,7 +32,7 @@ func TestRemovalEntryPointsUseIncidentLifecyclePostgres(t *testing.T) {
 			t.Cleanup(func() { incidentsActive.Store(active) })
 			require.NoError(t, ActivateIncidents(f.ctx))
 			f.observe(t, IncidentObservation{Type: "vpn_offline", DeviceID: &f.device, StudentID: &f.student, Impacted: true})
-			SetDevMode(f.device, true)
+			f.enableDevMode(t)
 			remove := func() {
 				if checkout {
 					require.NoError(t, handleCheckOut(f.ctx, f.device.String()))
@@ -47,7 +47,7 @@ func TestRemovalEntryPointsUseIncidentLifecyclePostgres(t *testing.T) {
 			}
 			remove()
 			remove() // Duplicate requests preserve one terminal incident.
-			require.False(t, IsDevMode(f.device))
+			require.False(t, IsDevMode(f.ctx, f.device))
 			require.Equal(t, 1, f.count(t, "SELECT count(*) FROM devices WHERE id=$1 AND removed_at IS NOT NULL AND status='removed'", f.device))
 			require.Equal(t, 0, f.count(t, "SELECT count(*) FROM incidents WHERE device_id=$1 AND type='vpn_offline' AND resolved_at IS NULL", f.device))
 			kind := "device_removed"

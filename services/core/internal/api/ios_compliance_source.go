@@ -283,7 +283,7 @@ func projectComplianceResults(ctx context.Context) error {
 			}
 			found = true
 			visited = append(visited, device)
-			if IsDevMode(device) {
+			if IsDevMode(ctx, device) {
 				return nil
 			}
 			if _, err = reconcileComplianceEnrollment(ctx, keys, time.Now().UTC(), &device, &generation); err != nil {

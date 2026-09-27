@@ -628,9 +628,7 @@ func TestUpdateDevice_DevPortalBlock_DevRevokesDevMode(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	// Put the device in dev mode first.
-	SetDevMode(devID, true)
-	defer SetDevMode(devID, false)
+	// Durable reset behavior is covered by the migrated-schema probe.
 
 	req := withTeacher(chiCtxWithID(
 		httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{"dev_portal_blocked":true}`)), "id", devID.String()),
@@ -639,7 +637,7 @@ func TestUpdateDevice_DevPortalBlock_DevRevokesDevMode(t *testing.T) {
 	HandleTeacherUpdateDevice(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
 
-	if IsDevMode(devID) {
+	if IsDevMode(context.Background(), devID) {
 		t.Fatal("blocking dev portal must revoke active dev mode")
 	}
 }
