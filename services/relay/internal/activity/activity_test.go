@@ -65,24 +65,41 @@ func TestConcurrentAccounting(t *testing.T) {
 }
 
 func TestLongLivedTrafficReportsCurrentPolicyDegradation(t *testing.T) {
-	tracker := New(2, 10, 2)
-	tracker.PolicyState = func() string { return "last_known_good" }
-	start := time.Now().UTC()
-	flow := tracker.Start(Destination{PolicyState: "healthy"}, start)
-	flow.Upload(10)
-	tracker.Flush(start.Add(time.Second))
-	batch := <-tracker.Queue
-	found := false
-	for _, bucket := range batch.Buckets {
-		if bucket.Uploaded == 10 {
-			found = true
-			if bucket.PolicyState != "last_known_good" {
-				t.Fatal("old opening state hid backend outage")
+	for _, tc := range []struct {
+		name           string
+		second         int
+		trafficBuckets int
+	}{
+		{"within_minute", 30, 1},
+		{"across_minute_boundary", 59, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tracker := New(2, 10, 2)
+			policyState := "healthy"
+			tracker.PolicyState = func() string { return policyState }
+			start := time.Date(2026, 1, 1, 0, 0, tc.second, 500000000, time.UTC)
+			flow := tracker.Start(Destination{PolicyState: policyState}, start)
+			policyState = "last_known_good"
+			flow.Upload(10)
+			flow.Download(20)
+			tracker.Flush(start.Add(time.Second))
+			batch := <-tracker.Queue
+			var uploaded, downloaded uint64
+			trafficBuckets := 0
+			for _, bucket := range batch.Buckets {
+				uploaded += bucket.Uploaded
+				downloaded += bucket.Downloaded
+				if bucket.Uploaded > 0 || bucket.Downloaded > 0 {
+					trafficBuckets++
+					if bucket.PolicyState != "last_known_good" {
+						t.Fatal("old opening state hid backend outage")
+					}
+				}
 			}
-		}
+			if uploaded != 10 || downloaded != 20 || trafficBuckets != tc.trafficBuckets {
+				t.Fatalf("incorrect traffic accounting: %+v", batch)
+			}
+			tracker.End(flow, start.Add(2*time.Second))
+		})
 	}
-	if !found {
-		t.Fatal("missing traffic")
-	}
-	tracker.End(flow, start.Add(2*time.Second))
 }
