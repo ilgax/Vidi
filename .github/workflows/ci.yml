@@ -526,9 +526,7 @@ jobs:
           retention-days: 7
 
   dashboard-check:
-    # Browser system libraries require root package installation; the current
-    # medium runner has no passwordless sudo. Keep this check on a fresh image.
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-medium"]') }}
     needs: changes
     if: ${{ needs.changes.outputs.dashboard == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -545,6 +543,8 @@ jobs:
         run: npm ci
       - name: Install Playwright browsers for the CSP smoke suite
         run: |
+          # Fail promptly if a self-hosted runner cannot install browser libraries.
+          if [ "$(id -u)" -ne 0 ]; then sudo -n true; fi
           npx playwright install chromium firefox
           npx playwright install-deps chromium firefox
       - name: Typecheck
