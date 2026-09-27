@@ -78,6 +78,5 @@ func HandleInternalInvalidateDeviceCache(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	deviceToStudentCache.Delete(deviceID)
-	SetDevMode(deviceID, false)
 	w.WriteHeader(http.StatusNoContent)
 }

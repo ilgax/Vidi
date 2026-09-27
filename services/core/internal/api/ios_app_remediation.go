@@ -227,7 +227,7 @@ func remediationAllowed(ctx context.Context, tx sqlExecutor, r IOSAppRemediation
 	if err != nil {
 		return false, err
 	}
-	if !enabled || IsDevMode(r.Device) {
+	if !enabled || IsDevMode(ctx, r.Device) {
 		return false, nil
 	}
 	maintenance, err := IsMaintenanceMode(ctx)
@@ -281,7 +281,7 @@ func runRemediationPass(ctx context.Context) error {
 				return err
 			}
 			enabled, err := remediationGate(ctx, c.device)
-			if err != nil || !enabled || IsDevMode(c.device) {
+			if err != nil || !enabled || IsDevMode(ctx, c.device) {
 				return err
 			}
 			_, err = tx.Exec(ctx, `INSERT INTO ios_app_remediations(id,device_id,generation,bundle_id)

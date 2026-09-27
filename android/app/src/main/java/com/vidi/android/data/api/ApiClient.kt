@@ -81,6 +81,7 @@ object ApiClient {
     private val loggingInterceptor = HttpLoggingInterceptor().apply {
         level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.HEADERS else HttpLoggingInterceptor.Level.NONE
         redactHeader("X-Device-ID")
+        redactHeader("X-Dev-Portal-Session")
     }
 
     val okHttpClient = OkHttpClient.Builder()

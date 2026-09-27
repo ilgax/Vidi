@@ -49,6 +49,10 @@ if (playBundleRequested && integrityProjectNumber == null) {
 val productionApiBase = providers.environmentVariable("VIDI_API_BASE_URL")
     .map { it.trim().trimEnd('/') + "/" }
     .orElse("https://vidi.example.com/").get()
+val passkeyOrigin = providers.environmentVariable("VIDI_PASSKEY_ORIGIN")
+    .map { it.trim().trimEnd('/') }
+    .filter { it.isNotEmpty() }
+    .orElse("https://panel.example.com").get()
 if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }) {
     val endpoint = try { URI(productionApiBase) } catch (_: Exception) { null }
     if (endpoint == null || endpoint.scheme != "https" || endpoint.host.isNullOrBlank() ||
@@ -56,6 +60,13 @@ if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = tr
         endpoint.rawUserInfo != null || endpoint.rawQuery != null || endpoint.rawFragment != null ||
         endpoint.path != "/") {
         throw GradleException("VIDI_API_BASE_URL must be an explicit HTTPS deployment origin for release builds")
+    }
+    val passkeyEndpoint = try { URI(passkeyOrigin) } catch (_: Exception) { null }
+    if (passkeyEndpoint == null || passkeyEndpoint.scheme != "https" || passkeyEndpoint.host.isNullOrBlank() ||
+        passkeyEndpoint.host == "example.com" || passkeyEndpoint.host.endsWith(".example.com") ||
+        passkeyEndpoint.rawUserInfo != null || passkeyEndpoint.rawQuery != null || passkeyEndpoint.rawFragment != null ||
+        passkeyEndpoint.path !in listOf("", "/")) {
+        throw GradleException("VIDI_PASSKEY_ORIGIN must be an explicit HTTPS deployment origin for release builds")
     }
 }
 
@@ -73,6 +84,11 @@ android {
             .orElse(providers.environmentVariable("GITHUB_SHA")).orElse("local").get()
             .filter { it.isLetterOrDigit() || it in "._-" }.take(64)
         buildConfigField("String", "BUILD_ID", "\"$buildId\"")
+        resValue(
+            "string",
+            "asset_statements",
+            """[{"include":"$passkeyOrigin/.well-known/assetlinks.json"}]""",
+        )
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -172,6 +188,10 @@ dependencies {
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
+
+    // Passkeys and roaming security keys (USB/NFC/BLE/hybrid) via Credential Manager.
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
 
     // Networking
     implementation(libs.retrofit)

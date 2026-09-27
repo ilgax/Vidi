@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     RP_NAME: str = "Vidi"
     # RP_ORIGIN must match the exact origin the dashboard runs on (including port in dev)
     RP_ORIGIN: str = "https://panel.example.com"
+    # Android Credential Manager authenticates app WebAuthn ceremonies with an
+    # android:apk-key-hash origin derived from the APK signing certificate.
+    ANDROID_PACKAGE_NAME: str = "dev.ilgax.vidi"
+    ANDROID_RELEASE_CERT_SHA256: str = ""
 
     # Browser trust for HTTP API and WebSocket access — comma-separated exact
     # origins. The canonical Vidi origin and the alternate personalized frontend

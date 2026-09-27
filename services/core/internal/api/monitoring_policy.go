@@ -6,27 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 )
-
-// Authorized diagnostic mode is intentionally process-local.
-var devModeDevices sync.Map
-
-func SetDevMode(deviceID uuid.UUID, enabled bool) {
-	if enabled {
-		devModeDevices.Store(deviceID, true)
-	} else {
-		devModeDevices.Delete(deviceID)
-	}
-}
-
-func IsDevMode(deviceID uuid.UUID) bool {
-	_, ok := devModeDevices.Load(deviceID)
-	return ok
-}
 
 func envInt(key string, def int) int {
 	if v := os.Getenv(key); v != "" {

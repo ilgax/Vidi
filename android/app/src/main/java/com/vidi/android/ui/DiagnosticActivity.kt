@@ -1,17 +1,11 @@
 package com.vidi.android.ui
 
-import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,16 +16,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.SolidColor
@@ -42,25 +32,26 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.vidi.android.BuildConfig
-import com.vidi.android.R
 import com.vidi.android.data.api.ApiClient
-import com.vidi.android.data.api.DevModeRequest
+import com.vidi.android.data.api.DevAuthTransaction
+import com.vidi.android.data.api.DevState
+import com.vidi.android.data.api.DevSettings
+import com.vidi.android.worker.DevSettingsRepository
+import com.vidi.android.worker.DevControlException
+import com.vidi.android.worker.devData
+import kotlinx.coroutines.CancellationException
 import com.vidi.android.data.local.DeviceStore
-import com.vidi.android.worker.ProtectionHealthCollector
-import com.vidi.android.worker.VidiVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
@@ -77,11 +68,6 @@ private val TextMuted   = Color(0xFF6B7280)
 private val TermGreen   = Color(0xFF00FF00)
 
 private object DiagnosticText {
-    const val passwordPrompt = "> whatever you do at the crossroads. "
-    const val unauthorized = "[SYSTEM] Unauthorized access detected..."
-    const val passphraseRequired = "[VIDI]   Developer passphrase required:"
-    const val accessDenied = "[SYSTEM] ACCESS DENIED. Press Back to exit."
-    const val secondFactorRequired = "[VIDI]   Second factor required:"
     const val patternPrompt = "[VIDI]   Draw ring pattern (top = 0, clockwise)"
     const val portalLabel = "// DEV PORTAL"
     const val consoleTitle = "Vidi Developer Console"
@@ -93,10 +79,6 @@ private object DiagnosticText {
     const val stealthModeTitle = "Stealth Mode"
     const val stealthModeSubtitle = "Exclude selected apps from DNS monitoring and screen-time"
     const val hiddenAppsLabel = "Hidden apps"
-    const val deviceInfoTitle = "Device Info"
-    const val deviceIDLabel = "Device ID"
-    const val apiBaseLabel = "API Base"
-    const val backendScoringLabel = "Backend scoring"
 }
 
 private fun ringPointOffsets(size: Size): List<Offset> {
@@ -163,37 +145,7 @@ class DiagnosticActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme {
-                var gameState by remember { mutableStateOf("password") }
-                var devPortalChallenge by remember { mutableStateOf<String?>(null) }
-                var devPortalProof by remember { mutableStateOf<String?>(null) }
-
-                when (gameState) {
-                    "password" -> PasswordScreen(
-                        onSuccess = { challenge ->
-                            devPortalChallenge = challenge
-                            gameState = "pattern"
-                        },
-                        onFailure = { gameState = "denied" },
-                    )
-                    "pattern"  -> PatternScreen(
-                        challenge = devPortalChallenge.orEmpty(),
-                        onSuccess = { proof ->
-                            devPortalProof = proof
-                            gameState = "portal"
-                        },
-                        onFailure = { gameState = "denied" }
-                    )
-                    "portal"   -> DevPortal(
-                        proof = devPortalProof,
-                        onProofConsumed = { devPortalProof = null },
-                        onAuthorizationRequired = {
-                            devPortalChallenge = null
-                            devPortalProof = null
-                            gameState = "password"
-                        },
-                    )
-                    "denied"   -> DeniedScreen()
-                }
+                AuthenticationScreen()
             }
         }
 
@@ -202,113 +154,127 @@ class DiagnosticActivity : ComponentActivity() {
         })
     }
 
-    // ── Password screen ────────────────────────────────────────────────────────
+    private var portalToken: String? = null
+
+    override fun onStop() {
+        super.onStop()
+        val token = portalToken ?: return
+        portalToken = null
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            runCatching { ApiClient.api.closeDevPortal(token) }
+        }
+        finish()
+    }
 
     @Composable
-    fun PasswordScreen(onSuccess: (String) -> Unit, onFailure: () -> Unit) {
-        var input by remember { mutableStateOf("") }
-        val focusRequester = remember { FocusRequester() }
-        var isVerifying by remember { mutableStateOf(false) }
-        var attempts by remember { mutableStateOf(0) }
-        var errorMessage by remember { mutableStateOf("") }
-        val fullPrompt = DiagnosticText.passwordPrompt
-        var animatedPrompt by remember { mutableStateOf("") }
-        var isPromptReady by remember { mutableStateOf(false) }
+    fun AuthenticationScreen() {
+        var transaction by remember { mutableStateOf<DevAuthTransaction?>(null) }
+        var error by remember { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+        // Memory only, cleared for every submission and server-selected step.
+        var passphrase by remember(transaction?.transaction_id, transaction?.current_factor_index) { mutableStateOf("") }
         val scope = rememberCoroutineScope()
-
-        LaunchedEffect(Unit) {
-            for (char in fullPrompt) {
-                animatedPrompt += char
-                delay(30)
+        fun begin() { scope.launch {
+            busy = true; error = ""
+            try {
+                val token = DeviceStore(this@DiagnosticActivity).deviceIdFlow.first()
+                    ?: throw DevControlException("device_unavailable")
+                ApiClient.updateDeviceId(token)
+                transaction = ApiClient.api.beginDevAuth().devData()
+            } catch (cancelled: CancellationException) { throw cancelled
+            } catch (failure: Exception) { error = devErrorText(failure) }
+            finally { busy = false }
+        } }
+        LaunchedEffect(Unit) { begin() }
+        val current = transaction
+        val factor = current?.let { runCatching { DevAuthOrchestrator.current(it) }.getOrNull() }
+        if (current?.status == "completed" && !current.session.isNullOrBlank()) {
+            portalToken = current.session
+            LaunchedEffect(current.session) {
+                val expires = java.time.Instant.parse(current.session_expires_at)
+                delay((expires.toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(0))
+                finish()
             }
-            isPromptReady = true
+            DevPortal(current.session)
+            return
         }
-
-        // The text field is conditionally composed above. Request focus from a
-        // separate effect so the FocusRequester is attached before use.
-        LaunchedEffect(isPromptReady) {
-            if (isPromptReady) {
-                focusRequester.requestFocus()
-            }
+        if (factor?.id == "ring" && current != null) {
+            PatternScreen(
+                submit = { value -> factor.satisfy(this@DiagnosticActivity, current, value) },
+                onSuccess = { transaction = it }, onFailure = { transaction = null },
+            )
+            return
         }
-
-        fun submitPassphrase() {
-            val candidate = input
-            if (isVerifying || candidate.isBlank()) return
-
-            isVerifying = true
-            errorMessage = ""
-            scope.launch {
-                val challenge = verifyDevPortalPassphrase(candidate)
-                isVerifying = false
-                if (challenge != null) {
-                    onSuccess(challenge)
-                } else {
-                    attempts++
-                    input = ""
-                    if (attempts >= 3) {
-                        onFailure()
-                    } else {
-                        errorMessage = "[WARN]   ${3 - attempts} attempt(s) remaining"
-                    }
-                }
-            }
-        }
-
         BlackTerminal {
-            Column {
-                Text(DiagnosticText.unauthorized, color = TermGreen.copy(alpha = 0.4f), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                Spacer(Modifier.height(12.dp))
-                Text(DiagnosticText.passphraseRequired, color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(animatedPrompt, color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                    if (isPromptReady) {
-                        BasicTextField(
-                            value = input,
-                            onValueChange = { input = it },
-                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                            textStyle = TextStyle(color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                            cursorBrush = SolidColor(TermGreen),
-                            visualTransformation = VisualTransformation.None,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { submitPassphrase() })
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+                Text("VIDI / DEVELOPER ACCESS", color = TermGreen, fontFamily = FontFamily.Monospace)
+                Spacer(Modifier.height(20.dp))
+                if (current != null && factor != null) {
+                    Text("Step ${current.current_factor_index + 1} of ${current.policy_snapshot.size}", color = TextMuted)
+                    Text(current.policy_snapshot.joinToString(" → "), color = TextPrim)
+                    Spacer(Modifier.height(16.dp))
+                    Text(if (factor.legacy) "${factor.id} · Legacy" else "Security Key or Passkey", color = TermGreen)
+                    if (factor.id == "passphrase") {
+                        OutlinedTextField(
+                            value = passphrase,
+                            onValueChange = { passphrase = it },
+                            label = { Text("Passphrase") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = TermGreen,
+                                unfocusedTextColor = TermGreen,
+                                disabledTextColor = TextMuted,
+                                cursorColor = TermGreen,
+                                focusedLabelColor = TermGreen,
+                                unfocusedLabelColor = TextMuted,
+                                focusedBorderColor = TermGreen,
+                                unfocusedBorderColor = TextMuted,
+                            ),
+                            singleLine = true,
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                    Button(enabled = !busy && (factor.id != "passphrase" || passphrase.isNotEmpty()), onClick = {
+                        val value = passphrase
+                        passphrase = ""
+                        scope.launch {
+                            busy = true; error = ""
+                            try { transaction = factor.satisfy(this@DiagnosticActivity, current, value)
+                            } catch (cancelled: CancellationException) { throw cancelled
+                            } catch (failure: Exception) { error = devErrorText(failure) }
+                            finally { busy = false }
+                        }
+                    }) { Text(if (factor.id == "passphrase") "Verify passphrase" else "Use security key or passkey") }
                 }
-                if (isVerifying) {
-                    Text(
-                        "[AUTH]   Verifying passphrase...",
-                        color = TextMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                    )
-                }
-                if (errorMessage.isNotEmpty()) {
-                    Text(
-                        errorMessage,
-                        color = AccentRed,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                    )
-                }
+                if (busy) Text("[AUTH]   Contacting developer service...", color = TextMuted, fontFamily = FontFamily.Monospace)
+                if (error.isNotBlank()) Text(error, color = AccentRed)
+                TextButton(enabled = !busy, onClick = { transaction = null; begin() }) { Text("Start new authentication") }
+                TextButton(onClick = { finish() }) { Text("Close") }
             }
         }
     }
 
-    // ── Denied screen ──────────────────────────────────────────────────────────
-
-    @Composable
-    fun DeniedScreen() {
-        BlackTerminal {
-            Text(DiagnosticText.accessDenied, color = AccentRed, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-        }
+    private fun devErrorText(failure: Exception): String = when ((failure as? DevControlException)?.code) {
+        "passkey_cancelled" -> "Passkey request cancelled. Try again when ready."
+        "no_compatible_credential" -> "No compatible developer credential. Check the app association or use another security key."
+        "dev_access_blocked" -> "Developer access is blocked for this device."
+        "transaction_expired", "transaction_used" -> "Authentication expired or was used. Start again."
+        "unexpected_factor" -> "Authentication state changed. Start again."
+        "invalid_ring" -> "Incorrect ring pattern."
+        "invalid_passphrase" -> "Incorrect passphrase."
+        "factor_not_configured" -> "This authentication factor is not configured. Contact a developer."
+        "webauthn_validation_failed" -> "Passkey verification failed. Use an active developer account's credential."
+        "stale_revision" -> "A newer setting exists. Refresh and try again."
+        "portal_session_expired", "portal_session_required" -> "Portal authorization expired. Close and authenticate again."
+        "rp_app_association_unavailable" -> "Passkey app association is not configured. Contact a developer."
+        "authentication_rate_limited" -> "Too many attempts. Wait five minutes before trying again."
+        else -> "Developer service unavailable or device application failed. Retry when connected."
     }
 
-    // ── Ring pattern screen ────────────────────────────────────────────────────
-
     @Composable
-    fun PatternScreen(challenge: String, onSuccess: (String) -> Unit, onFailure: () -> Unit) {
+    fun PatternScreen(submit: suspend (String) -> DevAuthTransaction, onSuccess: (DevAuthTransaction) -> Unit, onFailure: () -> Unit) {
         var pattern by remember { mutableStateOf(emptyList<Int>()) }
         var attempts by remember { mutableStateOf(0) }
         var shake by remember { mutableStateOf(false) }
@@ -349,16 +315,13 @@ class DiagnosticActivity : ComponentActivity() {
             inputMessage = ""
             isVerifying = true
             scope.launch {
-                val result = verifyDevPortal(
-                    challenge,
-                    DevPortalPatternPolicy.serialize(submittedPattern),
-                )
-                isVerifying = false
-                if (result != null) {
-                    onSuccess(result)
-                } else {
+                try {
+                    onSuccess(submit(DevPortalPatternPolicy.serialize(submittedPattern)))
+                } catch (cancelled: CancellationException) { throw cancelled
+                } catch (failure: Exception) {
                     recordFailedAttempt()
-                }
+                    inputMessage = devErrorText(failure)
+                } finally { isVerifying = false }
             }
         }
 
@@ -369,7 +332,7 @@ class DiagnosticActivity : ComponentActivity() {
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    DiagnosticText.secondFactorRequired,
+                    "[AUTH]   Ring factor · Legacy",
                     color = TermGreen,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 13.sp,
@@ -534,303 +497,62 @@ class DiagnosticActivity : ComponentActivity() {
     // ── Dev Portal ─────────────────────────────────────────────────────────────
 
     @Composable
-    fun DevPortal(
-        proof: String?,
-        onProofConsumed: () -> Unit,
-        onAuthorizationRequired: () -> Unit,
-    ) {
+    fun DevPortal(session: String) {
+        val repository = remember { DevSettingsRepository(this@DiagnosticActivity) }
         val scope = rememberCoroutineScope()
-        val deviceStore = remember { DeviceStore(this@DiagnosticActivity) }
-        // Read persisted state
-        var devMode by remember { mutableStateOf(false) }
-        var bypassBlocking by remember { mutableStateOf(false) }
-        var stealthMode by remember { mutableStateOf(false) }
-        var hiddenPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
-        var initialized by remember { mutableStateOf(false) }
-
-        // Sync from DataStore on first load
-        LaunchedEffect(Unit) {
-            devMode = deviceStore.devModeFlow.first()
-            bypassBlocking = deviceStore.bypassBlockingFlow.first()
-            stealthMode = deviceStore.stealthModeFlow.first()
-            hiddenPackages = deviceStore.hiddenScreenTimePackagesFlow.first()
-            initialized = true
-        }
-
-        var statusMessage by remember { mutableStateOf("") }
-        var isLoading by remember { mutableStateOf(false) }
-
-        fun restartVpn() {
-            VidiVpnService.restartMonitoring(this@DiagnosticActivity)
-        }
-
-        if (!initialized) {
-            Box(Modifier.fillMaxSize().background(BgDark), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = AccentBlue)
+        var state by remember { mutableStateOf<DevState?>(null) }
+        var busy by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf("") }
+        fun refresh() { scope.launch {
+            busy = true
+            try { state = repository.reconcile(); error = ""
+            } catch (cancelled: CancellationException) { throw cancelled
+            } catch (failure: Exception) { error = devErrorText(failure) }
+            finally { busy = false }
+        } }
+        LaunchedEffect(Unit) { refresh() }
+        LaunchedEffect(Unit) { while (true) { delay(15_000); if (!busy) refresh() } }
+        fun update(settings: DevSettings) {
+            val revision = state?.revision ?: return
+            if (busy) return
+            scope.launch {
+                busy = true
+                try { state = repository.mutate(session, revision, settings); error = ""
+                } catch (cancelled: CancellationException) { throw cancelled
+                } catch (failure: Exception) { error = devErrorText(failure)
+                } finally { busy = false }
             }
-            return
         }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(BgDark, Color(0xFF0D1526))))
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // Header
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    DiagnosticText.portalLabel,
-                    color = AccentBlue,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    letterSpacing = 3.sp
-                )
-                Text(
-                    DiagnosticText.consoleTitle,
-                    color = TextPrim,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    "v${BuildConfig.VERSION_NAME} | ${BuildConfig.BUILD_TYPE}",
-                    color = TextMuted,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-
-                HorizontalDivider(color = Color(0xFF1F2937), thickness = 1.dp)
-
-                // Dev Mode card
+        Column(Modifier.fillMaxSize().background(BgDark).verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(DiagnosticText.portalLabel, color = AccentBlue, fontFamily = FontFamily.Monospace)
+            Text(DiagnosticText.consoleTitle, color = TextPrim, fontSize = 22.sp)
+            Text("Authorized for this portal session · 5 minutes", color = TextMuted)
+            Text("Changes require a connection and synchronize with Core.", color = TextMuted)
+            if (busy) Text("Synchronizing settings...", color = TextMuted)
+            if (error.isNotBlank()) Text(error, color = AccentRed)
+            val current = state
+            if (current != null) {
+                val settings = current.desired
+                Text("Revision ${current.revision} · ${current.status}", color = AccentGreen)
+                DevCard(DiagnosticText.devModeTitle, DiagnosticText.devModeSubtitle) {
+                    Switch(settings.dev_mode, { update(settings.copy(dev_mode = it)) }, enabled = !busy)
+                }
+                DevCard(DiagnosticText.bypassBlockingTitle, DiagnosticText.bypassBlockingSubtitle) {
+                    Switch(settings.bypass_blocking, { update(settings.copy(bypass_blocking = it)) }, enabled = !busy)
+                }
+                DevCard(DiagnosticText.stealthModeTitle, DiagnosticText.stealthModeSubtitle) {
+                    Switch(settings.stealth_mode, { update(settings.copy(stealth_mode = it)) }, enabled = !busy)
+                    Text(DiagnosticText.hiddenAppsLabel, color = TextMuted)
+                    HiddenAppsList(settings.hidden_packages.toSet()) { pkg, checked ->
+                        if (!busy) update(settings.copy(hidden_packages =
+                            (if (checked) settings.hidden_packages + pkg else settings.hidden_packages - pkg).distinct().sorted()))
+                    }
+                }
                 com.vidi.android.ui.screens.VpnDiagnostics()
-                DevCard(
-                    title = DiagnosticText.devModeTitle,
-                    subtitle = DiagnosticText.devModeSubtitle,
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                if (devMode) "ACTIVE - scoring suppressed" else "INACTIVE",
-                                color = if (devMode) AccentGreen else TextMuted,
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                        Switch(
-                            checked = devMode,
-                            onCheckedChange = { newValue ->
-                                if (!isLoading) {
-                                    val proofForRequest = DevModeAuthorizationPolicy.proofForChange(newValue, proof)
-                                    if (newValue && proofForRequest == null) {
-                                        onAuthorizationRequired()
-                                        return@Switch
-                                    }
-                                    scope.launch {
-                                        isLoading = true
-                                        statusMessage = ""
-                                        try {
-                                            // Tell the backend
-                                            val resp = ApiClient.api.setDevMode(
-                                                DevModeRequest(dev_mode = newValue, proof = proofForRequest)
-                                            )
-                                            if (resp.isSuccessful || resp.code() == 200) {
-                                                devMode = newValue
-                                                deviceStore.saveDevMode(newValue)
-                                                ProtectionHealthCollector.devModeOverride = newValue
-                                                
-                                                // Adjust VPN based on new state
-                                                if (newValue) {
-                                                    VidiVpnService.stopMonitoring(this@DiagnosticActivity)
-                                                    statusMessage = "OK Dev mode enabled. Vidi VPN stopped."
-                                                } else {
-                                                    VidiVpnService.startMonitoring(this@DiagnosticActivity)
-                                                    statusMessage = "OK Dev mode disabled."
-                                                }
-                                            } else {
-                                                statusMessage = "ERROR Backend error ${resp.code()}"
-                                            }
-                                        } catch (e: Exception) {
-                                            statusMessage = "ERROR Network error: ${e.message ?: "unknown"}"
-                                        } finally {
-                                            if (newValue) onProofConsumed()
-                                            isLoading = false
-                                        }
-                                    }
-                                }
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = AccentGreen,
-                                checkedTrackColor = AccentGreen.copy(alpha = 0.3f),
-                                uncheckedThumbColor = TextMuted,
-                                uncheckedTrackColor = TextMuted.copy(alpha = 0.2f)
-                            )
-                        )
-                    }
-                    AnimatedVisibility(visible = isLoading) {
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                            color = AccentBlue,
-                            trackColor = Color(0xFF1F2937)
-                        )
-                    }
-                    AnimatedVisibility(visible = statusMessage.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
-                        Text(
-                            statusMessage,
-                            color = if (statusMessage.startsWith("OK")) AccentGreen else AccentRed,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
-                    }
-                }
-
-                // Local developer-only enforcement override
-                DevCard(
-                    title = DiagnosticText.bypassBlockingTitle,
-                    subtitle = DiagnosticText.bypassBlockingSubtitle,
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                if (bypassBlocking) {
-                                    "ACTIVE - enforcement bypassed"
-                                } else {
-                                    "INACTIVE - blocking enforced"
-                                },
-                                color = if (bypassBlocking) AccentGreen else TextMuted,
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                        Switch(
-                            checked = bypassBlocking,
-                            onCheckedChange = { newValue ->
-                                if (!isLoading) {
-                                    scope.launch {
-                                        isLoading = true
-                                        statusMessage = ""
-                                        try {
-                                            deviceStore.saveBypassBlocking(newValue)
-                                            bypassBlocking = newValue
-                                            statusMessage = if (newValue) {
-                                                "OK App and notification blocking bypassed"
-                                            } else {
-                                                "OK App and notification blocking restored"
-                                            }
-                                        } catch (e: Exception) {
-                                            statusMessage =
-                                                "ERROR Could not save bypass: ${e.message ?: "unknown"}"
-                                        } finally {
-                                            isLoading = false
-                                        }
-                                    }
-                                }
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = AccentGreen,
-                                checkedTrackColor = AccentGreen.copy(alpha = 0.3f),
-                                uncheckedThumbColor = TextMuted,
-                                uncheckedTrackColor = TextMuted.copy(alpha = 0.2f)
-                            )
-                        )
-                    }
-                }
-
-                // Stealth Mode card
-                DevCard(
-                    title = DiagnosticText.stealthModeTitle,
-                    subtitle = DiagnosticText.stealthModeSubtitle,
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                if (stealthMode) "ACTIVE - ${hiddenPackages.size} app(s) hidden"
-                                else "INACTIVE",
-                                color = if (stealthMode) AccentGreen else TextMuted,
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                        Switch(
-                            checked = stealthMode,
-                            onCheckedChange = { newValue ->
-                                scope.launch {
-                                    deviceStore.saveStealthMode(newValue)
-                                    stealthMode = newValue
-                                    restartVpn()
-                                    statusMessage = if (newValue) {
-                                        "OK Stealth mode enabled"
-                                    } else {
-                                        "OK Stealth mode disabled"
-                                    }
-                                }
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = AccentGreen,
-                                checkedTrackColor = AccentGreen.copy(alpha = 0.3f),
-                                uncheckedThumbColor = TextMuted,
-                                uncheckedTrackColor = TextMuted.copy(alpha = 0.2f)
-                            )
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        DiagnosticText.hiddenAppsLabel,
-                        color = TextMuted,
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    HiddenAppsList(
-                        hiddenPackages = hiddenPackages,
-                        onToggle = { pkg, checked ->
-                            val updated = if (checked) {
-                                hiddenPackages + pkg
-                            } else {
-                                hiddenPackages - pkg
-                            }
-                            hiddenPackages = updated
-                            scope.launch {
-                                deviceStore.saveHiddenScreenTimePackages(updated)
-                                if (stealthMode) restartVpn()
-                            }
-                        },
-                    )
-                }
-
-                // Info card
-                DevCard(title = DiagnosticText.deviceInfoTitle, subtitle = null) {
-                    val deviceStore2 = remember { DeviceStore(this@DiagnosticActivity) }
-                    val unassigned = "-"
-                    val deviceId by deviceStore2.deviceIdFlow.collectAsState(initial = unassigned)
-                    InfoRow(
-                        DiagnosticText.deviceIDLabel,
-                        DeviceIdDisplayPolicy.compact(deviceId ?: unassigned),
-                    )
-                    InfoRow(DiagnosticText.apiBaseLabel, BuildConfig.API_BASE_URL)
-                    InfoRow(
-                        DiagnosticText.backendScoringLabel,
-                        if (devMode) "SUPPRESSED" else "ACTIVE",
-                    )
-                }
             }
+            TextButton(enabled = !busy, onClick = { refresh() }) { Text("Refresh state") }
+            TextButton(onClick = { finish() }) { Text("Close portal") }
         }
     }
 
@@ -986,38 +708,6 @@ class DiagnosticActivity : ComponentActivity() {
     fun BlackTerminal(content: @Composable () -> Unit) {
         Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
             Box(modifier = Modifier.fillMaxSize().padding(32.dp)) { content() }
-        }
-    }
-
-    private suspend fun verifyDevPortalPassphrase(passphrase: String): String? {
-        return try {
-            val response = withContext(Dispatchers.IO) {
-                ApiClient.api.verifyDevPortalPassphrase(
-                    com.vidi.android.data.api.DevPortalPassphraseRequest(passphrase)
-                )
-            }
-            response.body()?.data
-                ?.takeIf { response.isSuccessful && it.authorized && it.challenge.isNotBlank() }
-                ?.challenge
-        } catch (e: Exception) {
-            Log.e(TAG, "Dev portal passphrase verification failed", e)
-            null
-        }
-    }
-
-    private suspend fun verifyDevPortal(challenge: String, pattern: String): String? {
-        return try {
-            val response = withContext(Dispatchers.IO) {
-                ApiClient.api.devPortalAuth(
-                    com.vidi.android.data.api.DevPortalAuthRequest(challenge, pattern)
-                )
-            }
-            response.body()?.data
-                ?.takeIf { response.isSuccessful && it.authorized && it.proof.isNotBlank() }
-                ?.proof
-        } catch (e: Exception) {
-            Log.e(TAG, "Dev portal auth failed", e)
-            null
         }
     }
 

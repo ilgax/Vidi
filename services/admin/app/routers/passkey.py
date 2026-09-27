@@ -14,15 +14,19 @@ Uses a discoverable credential strategy (allow_credentials=[]) so the browser
 for this RP without needing to type an email first.
 """
 
+import base64
+import hashlib
+import hmac
 import json
 import logging
+import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,7 +34,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.limiter import limiter
 from app.core.permissions import get_current_user
-from app.core.security import create_access_token, verify_password
+from app.core.security import (
+    create_access_token,
+    verify_password,
+)
 from app.database import get_session
 from app.models.passkey_challenge import PasskeyChallenge
 from app.models.passkey_credential import PasskeyCredential
@@ -241,6 +248,57 @@ def _get_rp_params() -> tuple[str, str]:
     attacker-controlled Host or Origin request headers.
     """
     return settings.RP_ID, settings.RP_ORIGIN
+
+
+def _android_cert_fingerprints() -> list[str]:
+    """Return configured signing fingerprints as normalized uppercase hex."""
+    fingerprints: list[str] = []
+    for raw in (settings.ANDROID_RELEASE_CERT_SHA256,):
+        compact = raw.replace(":", "").replace(" ", "").strip().upper()
+        if not compact:
+            continue
+        if len(compact) != 64 or any(ch not in "0123456789ABCDEF" for ch in compact):
+            logger.error(
+                "Ignoring invalid Android signing certificate SHA-256 configuration"
+            )
+            continue
+        if compact not in fingerprints:
+            fingerprints.append(compact)
+    return fingerprints
+
+
+def _android_app_origins() -> list[str]:
+    origins: list[str] = []
+    for fingerprint in _android_cert_fingerprints():
+        encoded = (
+            base64.urlsafe_b64encode(bytes.fromhex(fingerprint)).decode().rstrip("=")
+        )
+        origins.append(f"android:apk-key-hash:{encoded}")
+    return origins
+
+
+@router.get("/android-asset-links", include_in_schema=False)
+async def android_asset_links() -> list[dict[str, Any]]:
+    """Digital Asset Links statement used by Android Credential Manager."""
+    fingerprints = _android_cert_fingerprints()
+    if not fingerprints:
+        raise HTTPException(503, "Android passkey identity is not configured")
+    return [
+        {
+            "relation": [
+                "delegate_permission/common.handle_all_urls",
+                "delegate_permission/common.get_login_creds",
+            ],
+            "target": {
+                "namespace": "android_app",
+                "package_name": settings.ANDROID_PACKAGE_NAME,
+                "sha256_cert_fingerprints": [
+                    ":".join(fp[index : index + 2] for index in range(0, 64, 2))
+                    for fp in fingerprints
+                ],
+            },
+        }
+    ]
 
 
 # ── Status ───────────────────────────────────────────────────────────────────
@@ -508,16 +566,20 @@ class _AuthCompleteBody(BaseModel):
     credential: dict[str, Any]
 
 
-@router.post("/auth/complete", response_model=TokenRead)
-@limiter.limit("30/minute")
-async def auth_complete(
-    request: Request,
+async def _verify_authentication(
     body: _AuthCompleteBody,
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> TokenRead:
-    """Verify the WebAuthn assertion and return a JWT on success."""
-    challenge = await _pop_challenge(session, f"auth:{body.session_key}")
-    rp_id, origin = _get_rp_params()
+    session: AsyncSession,
+    *,
+    expected_origins: str | list[str],
+    allowed_roles: tuple[str, ...],
+    challenge_key: str | None = None,
+    failure_status: int = status.HTTP_401_UNAUTHORIZED,
+) -> User:
+    """Verify one assertion and return its active authorized credential owner."""
+    challenge = await _pop_challenge(
+        session, challenge_key or f"auth:{body.session_key}"
+    )
+    rp_id, _ = _get_rp_params()
 
     cred_body = body.credential
     try:
@@ -548,9 +610,7 @@ async def auth_complete(
     )
     stored = credential_result.scalar_one_or_none()
     if stored is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Passkey not recognised"
-        )
+        raise HTTPException(status_code=failure_status, detail="Passkey not recognised")
 
     if user_handle_raw:
         try:
@@ -559,12 +619,11 @@ async def auth_complete(
             user_handle_bytes = b""
         if user_handle_bytes != str(stored.user_id).encode():
             logger.warning(
-                "Passkey authentication rejected: userHandle %s does not match credential owner %s",
-                user_handle_raw,
+                "Passkey authentication rejected: userHandle does not match credential owner %s",
                 stored.user_id,
             )
             raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
+                status_code=failure_status,
                 detail="Passkey does not belong to this account",
             )
     else:
@@ -573,7 +632,7 @@ async def auth_complete(
             raw_id_bytes.hex(),
         )
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=failure_status,
             detail="Passkey verification failed",
         )
 
@@ -582,19 +641,18 @@ async def auth_complete(
             credential=auth_credential,
             expected_challenge=challenge,
             expected_rp_id=rp_id,
-            expected_origin=origin,
+            expected_origin=expected_origins,
             credential_public_key=stored.public_key,
             credential_current_sign_count=stored.sign_count,
             require_user_verification=True,
         )
     except (ValueError, WebAuthnException) as exc:
         logger.warning(
-            "Passkey authentication failed (credential_id=%s): %s",
+            "Passkey authentication failed (credential_id=%s)",
             raw_id_bytes.hex(),
-            exc,
         )
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=failure_status,
             detail="Passkey verification failed",
         ) from exc
 
@@ -602,7 +660,7 @@ async def auth_complete(
         stored.device_type is not None
         and stored.device_type != verification.credential_device_type.value
     ):
-        raise HTTPException(401, "Passkey backup eligibility changed")
+        raise HTTPException(failure_status, "Passkey backup eligibility changed")
     stored.sign_count = verification.new_sign_count
     stored.last_used_at = datetime.now(UTC)
     stored.device_type = verification.credential_device_type.value
@@ -612,21 +670,174 @@ async def auth_complete(
         select(User).where(
             User.id == stored.user_id,
             User.is_active == True,
-            User.role.in_(("teacher", "dev")),
+            User.role.in_(allowed_roles),
         )
     )
     user = user_result.scalar_one_or_none()
     if user is None:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=failure_status,
             detail="User not found, inactive, or not authorized",
         )
 
     await session.commit()
+    return user
 
+
+@router.post("/auth/complete", response_model=TokenRead)
+@limiter.limit("30/minute")
+async def auth_complete(
+    request: Request,
+    body: _AuthCompleteBody,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> TokenRead:
+    """Verify a browser WebAuthn assertion and return a dashboard JWT."""
+    _, browser_origin = _get_rp_params()
+    user = await _verify_authentication(
+        body,
+        session,
+        expected_origins=browser_origin,
+        allowed_roles=("teacher", "dev"),
+    )
     token = create_access_token(
         subject=str(user.id),
         auth_version=user.auth_version,
     )
     logger.info("User %s authenticated via passkey", user.id)
     return TokenRead(access_token=token)
+
+
+def _internal_dev_auth(request: Request) -> None:
+    if not settings.INTERNAL_API_KEY or not hmac.compare_digest(
+        request.headers.get("X-Internal-Key", ""), settings.INTERNAL_API_KEY
+    ):
+        raise HTTPException(403, "Internal authentication required")
+
+
+class _DevTransactionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    transaction_id: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+
+
+class _DevTransactionComplete(_DevTransactionBody):
+    credential: dict[str, Any]
+
+
+async def _scoped_options(session: AsyncSession, challenge_key: str) -> dict:
+    rp_id, _ = _get_rp_params()
+    options = generate_authentication_options(
+        rp_id=rp_id,
+        allow_credentials=[],
+        user_verification=UserVerificationRequirement.REQUIRED,
+    )
+    await _store_challenge(session, challenge_key, options.challenge)
+    return {"options": json.loads(options_to_json(options))}
+
+
+@router.post("/internal/devportal/begin")
+async def devportal_begin(
+    request: Request,
+    body: _DevTransactionBody,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    _internal_dev_auth(request)
+    if not _android_app_origins():
+        raise HTTPException(503, "Android passkey identity is not configured")
+    return DataResponse(
+        data=await _scoped_options(session, f"portal:{body.transaction_id}")
+    )
+
+
+@router.post("/internal/devportal/complete")
+async def devportal_complete(
+    request: Request,
+    body: _DevTransactionComplete,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    # Core owns device identity, blocking, factor order and completion. Admin
+    # verifies only the scoped WebAuthn factor using the existing credential table.
+    _internal_dev_auth(request)
+    origins = _android_app_origins()
+    if not origins:
+        raise HTTPException(503, "Android passkey identity is not configured")
+    user = await _verify_authentication(
+        _AuthCompleteBody(session_key=body.transaction_id, credential=body.credential),
+        session,
+        expected_origins=origins,
+        allowed_roles=("dev",),
+        challenge_key=f"portal:{body.transaction_id}",
+    )
+    return DataResponse(data={"actor_id": str(user.id)})
+
+
+def _login_hash(request: Request) -> str:
+    return hashlib.sha256(request.headers.get("Authorization", "").encode()).hexdigest()
+
+
+def _elevation_user(request: Request, user: User) -> None:
+    if user.role != "dev" or not user.is_active or request.headers.get("X-Impersonate"):
+        raise HTTPException(403, "Active developer required")
+
+
+@router.post("/elevation/begin")
+@limiter.limit("10/minute")
+async def elevation_begin(
+    request: Request,
+    user: Annotated[User, Depends(_passkey_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    _elevation_user(request, user)
+    key = secrets.token_urlsafe(32)
+    data = await _scoped_options(
+        session, f"elevate:{user.id}:{_login_hash(request)}:{key}"
+    )
+    return DataResponse(data={**data, "session_key": key})
+
+
+@router.post("/elevation/complete")
+@limiter.limit("10/minute")
+async def elevation_complete(
+    request: Request,
+    body: _AuthCompleteBody,
+    user: Annotated[User, Depends(_passkey_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    _elevation_user(request, user)
+    _, origin = _get_rp_params()
+    verified = await _verify_authentication(
+        body,
+        session,
+        expected_origins=origin,
+        allowed_roles=("dev",),
+        challenge_key=f"elevate:{user.id}:{_login_hash(request)}:{body.session_key}",
+        failure_status=403,
+    )
+    if verified.id != user.id:
+        raise HTTPException(403, "Use a passkey belonging to the signed-in developer")
+    owner = await _lock_owner(session, user)
+    _elevation_user(request, owner)
+    token = secrets.token_urlsafe(32)
+    expires = datetime.now(UTC) + timedelta(minutes=5)
+    await session.execute(
+        text("DELETE FROM dev_control_elevations WHERE expires_at <= now()")
+    )
+    await session.execute(
+        text("""INSERT INTO dev_control_elevations
+        (token_hash,user_id,auth_version,login_hash,expires_at)
+        VALUES (:token,:user,:version,:login,:expires)"""),
+        {
+            "token": hashlib.sha256(token.encode()).hexdigest(),
+            "user": user.id,
+            "version": user.auth_version,
+            "login": _login_hash(request),
+            "expires": expires,
+        },
+    )
+    await session.commit()
+    return DataResponse(
+        data={
+            "elevation": token,
+            "expires_at": expires.isoformat(),
+            "purpose": "remote_dev_controls",
+        }
+    )

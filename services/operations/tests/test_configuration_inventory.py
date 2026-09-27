@@ -57,6 +57,17 @@ def test_catalog_covers_shipped_production_environment_readers():
     assert all(set(spec.dependencies) <= CATALOG.keys() for spec in CATALOG.values())
 
 
+def test_developer_access_catalog_exposes_only_valid_public_signing_metadata():
+    assert CATALOG["DEV_PORTAL_PASSPHRASE"].kind == "secret"
+    assert public_value("secret", "private-canary") is None
+    assert CATALOG["DEV_PORTAL_PATTERN"].kind == "secret"
+    assert CATALOG["ANDROID_RELEASE_CERT_SHA256"].kind == "fingerprint"
+    assert public_value("fingerprint", "AB:" * 31 + "AB") == "AB:" * 31 + "AB"
+    assert public_value("fingerprint", "ab" * 32) == "ab" * 32
+    assert public_value("fingerprint", "private-canary") is None
+    assert public_value("fingerprint", "ab" * 31) is None
+
+
 def test_canonical_domain_catalog_lists_only_direct_consumers():
     canonical = CATALOG["VIDI_DOMAIN"]
 

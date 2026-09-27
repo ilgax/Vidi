@@ -306,8 +306,7 @@ func TestIncidentsPostgresIOSComplianceProjectionRetryAndRetirement(t *testing.T
 	require.NoError(t, projectComplianceResults(f.ctx))
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM incidents WHERE resolved_at IS NULL"))
 	// Ended enrollment retires an episode accurately even when dev mode is on.
-	SetDevMode(f.device, true)
-	t.Cleanup(func() { SetDevMode(f.device, false) })
+	f.enableDevMode(t)
 	_, err = f.pool.Exec(f.ctx, "UPDATE devices SET removed_at=now() WHERE id=$1", f.device)
 	require.NoError(t, err)
 	for n := 0; n < 2; n++ {

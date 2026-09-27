@@ -100,7 +100,7 @@ func dispatchComplianceCommands(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if IsDevMode(work.device) {
+		if IsDevMode(ctx, work.device) {
 			continue
 		}
 		exists, active, report, err := remoteComplianceResult(ctx, work)

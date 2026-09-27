@@ -41,7 +41,7 @@ func complianceSystemEvidence(ctx context.Context) ([]mdmIncidentEvidence, error
 		if err != nil {
 			return nil, err
 		}
-		if len(policy) == 0 || IsDevMode(e.device) {
+		if len(policy) == 0 || IsDevMode(ctx, e.device) {
 			continue
 		}
 		active, err := isStudentInActiveHours(ctx, e.student)

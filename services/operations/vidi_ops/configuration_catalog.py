@@ -123,8 +123,11 @@ add(
     ("VIDI_DOMAIN", "PANEL_DOMAIN"),
 )
 add("OPS_PUBLIC_ORIGIN", "origin", "access", "admin", "management_origin")
+add("ANDROID_PACKAGE_NAME", "identifier", "access", "admin", "origin_change", ("RP_ID", "ANDROID_RELEASE_CERT_SHA256"))
+add("ANDROID_RELEASE_CERT_SHA256", "fingerprint", "access", "admin", "origin_change", ("RP_ID", "ANDROID_PACKAGE_NAME"))
+add("DEV_PORTAL_PASSPHRASE", "secret", "access", "core", "paired_rotation")
 add(
-    "DEV_PORTAL_PASSPHRASE DEV_PORTAL_PATTERN",
+    "DEV_PORTAL_PATTERN",
     "secret",
     "access",
     "core",
@@ -153,6 +156,7 @@ add(
     "origin_change",
 )
 add("CORE_API_URL DNS_PLUGIN_URL", "url", "network", "admin", "network_change")
+add("ADMIN_INTERNAL_URL", "url", "network", "core", "network_change", ("INTERNAL_API_KEY",))
 add("BACKEND_URL DNS_UPSTREAM", "url", "network", "dns", "network_change")
 add("DNS_DOMAIN", "authority", "network", "admin core", "origin_change")
 add("LISTEN_ADDR", "authority", "network", "dns", "network_change")
@@ -367,6 +371,8 @@ DEFAULTS = {
     },
     "FCM_CREDENTIALS_PATH": {"admin": "/app/secrets/fcm_credentials.json"},
     "CORE_API_URL": {"admin": "http://core:8002"},
+    "ADMIN_INTERNAL_URL": {"core": "http://admin:8000"},
+    "ANDROID_PACKAGE_NAME": {"admin": "dev.ilgax.vidi"},
     "DNS_PLUGIN_URL": {"admin": "http://dns:8053"},
     "BACKEND_URL": {"dns": "http://backend:8000"},
     "DNS_UPSTREAM": {"dns": "https://1.1.1.1/dns-query"},

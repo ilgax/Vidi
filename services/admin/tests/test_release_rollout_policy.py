@@ -167,6 +167,7 @@ def test_release_separates_canonical_panel_and_mdm_origins():
     # The Android API base is the canonical Vidi origin, never the panel host.
     assert "VIDI_API_BASE_URL: ${{ vars.PRODUCTION_VIDI_URL }}" in workflow
     assert "VIDI_API_BASE_URL: ${{ vars.PRODUCTION_PANEL_URL }}" not in workflow
+    assert "VIDI_PASSKEY_ORIGIN: ${{ vars.PRODUCTION_PANEL_URL }}" in workflow
     assert "PRODUCTION_VIDI_URL: ${{ vars.PRODUCTION_VIDI_URL }}" in workflow
     assert "PRODUCTION_PANEL_URL: ${{ vars.PRODUCTION_PANEL_URL }}" in workflow
     assert "PRODUCTION_MDM_URL: ${{ vars.PRODUCTION_MDM_URL }}" in workflow

@@ -49,13 +49,17 @@ func TestIOSDNSPostgresPlatformSnapshotsAndDeviceReceipt(t *testing.T) {
 	_, err = pool.Exec(ctx, `
         CREATE TABLE users(id uuid PRIMARY KEY, role text, is_active boolean, name text);
         CREATE TABLE devices(id uuid PRIMARY KEY, student_id uuid, udid text, platform text,
-            last_management_checkin timestamptz, removed_at timestamptz, ios_dns_config jsonb, dns_credential_hash bytea, dns_credential_created_at timestamptz, dns_credential_last_used_at timestamptz);
+            last_management_checkin timestamptz, removed_at timestamptz, dev_portal_blocked boolean NOT NULL DEFAULT false, ios_dns_config jsonb, dns_credential_hash bytea, dns_credential_created_at timestamptz, dns_credential_last_used_at timestamptz);
         CREATE TABLE enrollment_tokens(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), token text UNIQUE,
             student_id uuid, used_at timestamptz, expires_at timestamptz DEFAULT now()+interval '1 hour',
             pre_device_id uuid, identity_p12 bytea, reserved_at timestamptz, target_platform text,
             ios_dns_config jsonb, ios_dns_source text, ios_bootstrap_manifest jsonb, device_id uuid, dns_credential_hash bytea, dns_credential_nonce bytea, dns_credential_created_at timestamptz);
         CREATE TABLE system_settings(key text PRIMARY KEY, value jsonb);
     `)
+	require.NoError(t, err)
+	developerDDL, err := os.ReadFile("../../../admin/alembic/versions/62c0e91a4d73_developer_controls.sql")
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, string(developerDDL))
 	require.NoError(t, err)
 	require.NoError(t, db.CheckRequiredSchema(ctx))
 	_, err = pool.Exec(ctx, "ALTER TABLE enrollment_tokens DROP COLUMN ios_dns_source")

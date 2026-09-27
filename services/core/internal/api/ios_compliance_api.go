@@ -108,7 +108,7 @@ func loadComplianceView(ctx context.Context, device uuid.UUID, developer bool) (
 	if len(policy) == 0 {
 		view.Freshness = "no_restrictions"
 	}
-	if IsDevMode(device) {
+	if IsDevMode(ctx, device) {
 		view.Freshness = "bypassed"
 	}
 	maintenance, err := IsMaintenanceMode(ctx)

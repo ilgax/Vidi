@@ -61,6 +61,8 @@ def public_value(kind, value):
             )
         elif kind == "identifier":
             valid = bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_. -]{0,127}", value))
+        elif kind == "fingerprint":
+            valid = bool(re.fullmatch(r"(?:[A-Fa-f0-9]{64}|[A-Fa-f0-9]{2}(?::[A-Fa-f0-9]{2}){31})", value))
         elif kind == "hostname":
             valid = valid_hostname(value)
         elif kind == "authority":
