@@ -1701,6 +1701,11 @@
         "dev_title": "Runner disk alanı uyarısı",
         "dev_description": "Runner dosya sistemindeki disk kullanımı yüksek. Disk kullanımını ve otomatik temizlik sonuçlarını inceleyin."
       },
+      "runner_maintenance_missing": {
+        "title": "Runner bakım sinyali alınmıyor",
+        "dev_title": "Runner bakım sinyali alınmıyor",
+        "dev_description": "Beklenen sunucudan 45 dakikayı aşkın süredir bakım sinyali alınmadı."
+      },
       "vpn_repeated_interruptions": {
         "title": "VPN koruması tekrar tekrar kesildi",
         "description": "Bağlantı yeniden kurulduktan sonra bile birden fazla kez kesildi.",
@@ -1739,6 +1744,17 @@
       }
     },
     "runner_disk": {
+      "host": "Sunucu",
+      "mode": "Sunucu modu",
+      "dedicated": "Özel runner sunucusu",
+      "shared": "Paylaşımlı sunucu",
+      "toolcache": "Araç önbelleği",
+      "update": "Runner güncelleme önbelleği",
+      "docker": "Docker kullanımı",
+      "reclaimable": "Docker geri kazanılabilir alan",
+      "journal": "Günlük",
+      "cleanup_level": "Temizlik seviyesi",
+      "reclaimed": "Geri kazanılan alan",
       "warning": "Disk kullanımı %80–89 aralığında. Disk dolmadan önce temizlik sonuçlarını ve çalışma alanı boyutunu kontrol edin.",
       "critical": "Disk kullanımı %90 veya üzerinde. CI derlemeleri başarısız olabilir; geliştiricinin müdahalesi gerekiyor.",
       "resolved": "Disk kullanımı %75 altına düştü. Bu olay çözüldü.",
@@ -1753,7 +1769,10 @@
       "job_active": "Etkin CI işi nedeniyle temizlik ertelendi",
       "guard_unavailable": "Temizlik ertelendi: runner iş kilidi kontrol edilmeli",
       "unavailable": "Ölçülemedi",
-      "workspace_hint": "Çalışma alanının yalnızca boyutu ölçülür. Olağandışı büyük çalışma alanlarını runner boşta olduğunda inceleyin. Docker volume verileri hiçbir zaman temizlenmez."
+      "workspace_hint": "Yalnızca kayıtlı runner yolları ve sunucu modunun izin verdiği kullanılmayan Docker kaynakları temizlenir. Runner güncelleme önbelleği yalnızca ölçülür."
+    },
+    "runner_missing": {
+      "explanation": "Beklenen sunucudan 45 dakikayı aşkın süredir runner bakım sinyali alınmadı. Sunucu kapalı, bakım devre dışı veya kaldırılmış ya da sağlık raporlaması bozuk olabilir. Zamanlayıcıyı ve raporlama ayarlarını kontrol edin."
     }
   },
   "compliance": {

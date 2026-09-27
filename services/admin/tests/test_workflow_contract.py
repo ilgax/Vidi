@@ -65,7 +65,9 @@ class WorkflowContractTests(TestCase):
         operations = _section(CI, "            operations:\n", "            ci:\n")
         for path in (
             "deploy/runner-maintenance.sh",
+            "deploy/runner-maintenance-v2.py",
             "deploy/runner-job-start.sh",
+            "deploy/runner-job-completed.sh",
             "deploy/runner-job-guard.py",
             "deploy/install-runner-maintenance.sh",
             "deploy/systemd/vidi-runner-maintenance.*",
@@ -318,12 +320,17 @@ class WorkflowContractTests(TestCase):
                 if line.strip().startswith("runs-on:")
             ]
             self.assertTrue(run_lines)
+            static_hosted = 0
             for line in run_lines:
+                if line == "runs-on: ubuntu-latest":
+                    static_hosted += 1
+                    continue
                 self.assertIn("vars.CI_RUNNER_MODE == 'github'", line)
                 self.assertIn("ubuntu-latest", line)
                 self.assertIn("self-hosted", line)
                 self.assertIn("Linux", line)
                 self.assertIn("X64", line)
+            self.assertEqual(static_hosted, 1 if workflow == CI else 0)
 
         checkout_ref = "ref: ${{ github.event.pull_request.head.sha || github.sha }}"
         expected_runners = {
@@ -333,13 +340,14 @@ class WorkflowContractTests(TestCase):
             "golangci-lint-core": "vidi-medium",
             "golangci-lint-dns": "vidi-light-fast",
             "admin-check": "vidi-medium",
-            "dashboard-check": "vidi-medium",
             "android-verify": "vidi-heavy",
             "operations-check": "vidi-light",
             "backup-check": "vidi-medium",
             "backup-lint": "vidi-light",
         }
-        job_order = tuple(expected_runners)
+        job_order = ("changes", "core-test", "dns-test", "golangci-lint-core",
+                     "golangci-lint-dns", "admin-check", "dashboard-check", "android-verify",
+                     "operations-check", "backup-check", "backup-lint")
         for index, job in enumerate(job_order):
             next_job = (
                 job_order[index + 1]
@@ -348,9 +356,13 @@ class WorkflowContractTests(TestCase):
             )
             section = _section(CI, f"  {job}:\n", f"\n  {next_job}:")
             self.assertIn(checkout_ref, section)
-            self.assertIn(expected_runners[job], section)
             self.assertIn("ubuntu-latest", section)
-            self.assertIn("self-hosted", section)
+            if job == "dashboard-check":
+                self.assertIn("runs-on: ubuntu-latest", section)
+                self.assertNotIn("self-hosted", section)
+            else:
+                self.assertIn(expected_runners[job], section)
+                self.assertIn("self-hosted", section)
 
         for job in ("core", "dns", "mdm", "admin", "proxy", "backup"):
             section = _section(

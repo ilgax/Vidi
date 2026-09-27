@@ -91,6 +91,7 @@ func StartIncidentWorker(ctx context.Context) {
 	SafeGo(func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
+		var nextRunnerMaintenanceScan time.Time
 		for {
 			runCtx, cancel := context.WithTimeout(ctx, 55*time.Second)
 			if err := ReconcileStudentTransfers(runCtx); err != nil {
@@ -101,6 +102,12 @@ func StartIncidentWorker(ctx context.Context) {
 			}
 			if err := ReconcileBackgroundWorkIncidents(runCtx); err != nil {
 				slog.Error("background work incident reconciliation failed", "err", err)
+			}
+			if !time.Now().Before(nextRunnerMaintenanceScan) {
+				if err := ReconcileRunnerMaintenanceMissing(runCtx); err != nil {
+					slog.Error("runner maintenance heartbeat reconciliation failed", "err", err)
+				}
+				nextRunnerMaintenanceScan = time.Now().Add(5 * time.Minute)
 			}
 			if err := ReconcileOperationsHealthIncidents(runCtx); err != nil {
 				slog.Error("operations health incident reconciliation failed", "err", err)

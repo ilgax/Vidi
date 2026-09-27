@@ -2,6 +2,8 @@
 """Execute the real watchdog with disposable command doubles; never touch Docker."""
 
 import importlib.util
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -68,310 +70,288 @@ urllib.request.build_opener = lambda *args: Opener()
 
 
 class MaintenanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import sys
+        import types
+        if os.name == "nt":
+            sys.modules["fcntl"] = types.ModuleType("fcntl")
+        spec = importlib.util.spec_from_file_location("runner_v2", ROOT / "deploy/runner-maintenance-v2.py")
+        cls.v2 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.v2)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.bin = self.root / "bin"
+        self.base = Path(self.temp.name)
+        self.bin = self.base / "bin"
         self.bin.mkdir()
-        self.work = self.root / "_work"
-        self.work.mkdir()
-        (self.work / "keep").write_text("active-job-output")
-        self.lock = self.root / "host.lock"
-        self.lock.touch()
-        self.singleton = self.root / "maintenance.lock"
-        self.singleton.touch(mode=0o600)
-        self.script = self.root / "runner-maintenance.sh"
-        self.script.write_text(
-            (ROOT / "deploy/runner-maintenance.sh")
-            .read_text()
-            .replace("/var/lib/vidi-runner-maintenance/host.lock", str(self.lock))
-            .replace(
-                "/var/lib/vidi-runner-maintenance/maintenance.lock", str(self.singleton)
-            )
-        )
-        (self.root / "runner-job-guard.py").write_text(
-            "import os, sys; from pathlib import Path; "
-            "sys.exit(1 if Path(os.environ['TEST_ROOT'], 'job_active').exists() "
-            "else int(os.environ.get('TEST_GUARD', '0')))\n"
-        )
-        (self.root / "sitecustomize.py").write_text(REPORT_STUB)
-        for name in ("df", "du", "docker", "rm"):
-            command = self.bin / name
-            command.write_text(FAKE_COMMAND)
-            command.chmod(0o755)
-        self.env = {
-            **os.environ,
-            "PATH": str(self.bin) + ":" + os.environ["PATH"],
-            "PYTHONPATH": str(self.root),
-            "TEST_ROOT": str(self.root),
-            "VIDI_RUNNER_NAME": "Another Runner",
-            "VIDI_RUNNER_WORK_DIR": str(self.work),
-            "VIDI_RUNNER_HEALTH_URL": "https://core.example/api/internal/runner-health",
-            "VIDI_RUNNER_HEALTH_KEY": "test-runner-key-0123456789abcdefghijk",
-        }
+        self.commands = self.base / "docker-calls"
+        docker = self.bin / "docker"
+        docker.write_text("#!/usr/bin/env python3\nimport json,os,sys\n"
+                          "with open(os.environ['DOCKER_CALLS'],'a') as f: f.write(json.dumps(sys.argv[1:])+'\\n')\n")
+        docker.chmod(0o755)
+        self.config = self.defaults("dedicated")
 
-    def run_check(self, samples, **env):
-        # Initial observation plus the new measurement under the job gate.
-        (self.root / "samples").write_text(json.dumps([samples[0], *samples]))
-        result = subprocess.run(
-            ["bash", str(self.script)],
-            check=False,
-            env={**self.env, **env},
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.work / "keep").read_text(), "active-job-output")
-        calls = [
-            json.loads(line) for line in (self.root / "calls").read_text().splitlines()
-        ]
-        docker = [call[1:] for call in calls if call[0] == "docker"]
-        for call in docker:
-            self.assertIn(
-                call[:3],
-                [
-                    ["builder", "prune", "-af"],
-                    ["image", "prune", "-af"],
-                    ["container", "prune", "-f"],
-                ],
-            )
-            self.assertIn(call[3:], [[], ["--filter", "until=168h"]])
-        self.assertFalse(any(call[0] == "rm" for call in calls))
-        self.assertNotIn(
-            self.env["VIDI_RUNNER_HEALTH_KEY"], result.stdout + result.stderr
-        )
-        report_path = self.root / "report"
-        report = json.loads(report_path.read_text()) if report_path.exists() else None
-        return result, docker, report
+    def defaults(self, mode):
+        values = {"VIDI_RUNNER_HOST_MODE": mode, "VIDI_RUNNER_CLEANUP_THRESHOLD": 70,
+                  "VIDI_RUNNER_WARNING_THRESHOLD": 80, "VIDI_RUNNER_CRITICAL_THRESHOLD": 90,
+                  "VIDI_RUNNER_RESOLVE_THRESHOLD": 70, "VIDI_RUNNER_CACHE_MAX_AGE": "72h",
+                  "VIDI_RUNNER_TEMP_MAX_AGE": "24h", "VIDI_RUNNER_DIAG_MAX_AGE": "336h",
+                  "VIDI_RUNNER_CONCURRENT_ADMISSION_FREE_GIB": 10}
+        cleanup, warning, critical, admission = (12, 8, 5, 4) if mode == "dedicated" else (15, 10, 7, 5)
+        values.update({"VIDI_RUNNER_CLEANUP_FREE_GIB": cleanup,
+                       "VIDI_RUNNER_WARNING_FREE_GIB": warning,
+                       "VIDI_RUNNER_CRITICAL_FREE_GIB": critical,
+                       "VIDI_RUNNER_ADMISSION_FREE_GIB": admission})
+        return values
 
-    def test_thresholds(self):
-        cases = [
-            ([74], 0, "none", 74),
-            ([75, 74], 3, "aged", 74),
-            ([80, 79], 3, "aged", 79),
-            ([80, 80], 3, "aged", 80),
-            ([89, 89], 3, "aged", 89),
-            ([90, 90, 90], 6, "aggressive", 90),
-            ([92, 92, 70], 6, "aggressive", 70),
-            ([92, 70], 3, "aged", 70),
-        ]
-        for samples, count, level, percent in cases:
-            with self.subTest(samples=samples):
-                (self.root / "calls").write_text("")
-                result, calls, report = self.run_check(samples)
-                self.assertEqual(len(calls), count)
-                self.assertEqual(report["cleanup_level"], level)
-                self.assertEqual(report["used_percent"], percent)
-                self.assertEqual(report["runner_work_bytes"], 123456)
-                self.assertNotIn(str(self.work), json.dumps(report))
-                self.assertEqual(report["cleanup_attempted"], count > 0)
-                self.assertEqual(report["cleanup_succeeded"], count > 0)
-                if percent < 75:
-                    self.assertIn("state=healthy", result.stdout)
-                elif percent < 80:
-                    self.assertIn("state=watch", result.stdout)
-                elif percent < 90:
-                    self.assertIn("state=warning", result.stdout)
-                else:
-                    self.assertIn("state=critical", result.stdout)
+    def sample(self, percent, free):
+        size = 50 * self.v2.GIB
+        return size, min(size, size * percent // 100), free * self.v2.GIB, percent
 
-    def test_docker_failure_is_bounded_evidence(self):
-        _, calls, report = self.run_check([92, 92, 92], TEST_DOCKER_FAIL="1")
-        self.assertEqual(len(calls), 6)
-        self.assertFalse(report["cleanup_succeeded"])
-        self.assertEqual(report["cleanup_status"], "failed")
+    def test_dedicated_and_shared_percent_and_absolute_thresholds(self):
+        for mode in ("dedicated", "shared"):
+            config = self.defaults(mode)
+            self.assertEqual(self.v2.level(config, self.sample(60, 25)), "none")
+            self.assertEqual(self.v2.level(config, self.sample(70, 25)), "routine")
+            self.assertEqual(self.v2.level(config, self.sample(60, config["VIDI_RUNNER_CLEANUP_FREE_GIB"] - 1)), "routine")
+            self.assertEqual(self.v2.level(config, self.sample(80, 25)), "pressure")
+            self.assertEqual(self.v2.level(config, self.sample(60, config["VIDI_RUNNER_WARNING_FREE_GIB"] - 1)), "pressure")
+            self.assertEqual(self.v2.level(config, self.sample(90, 25)), "critical")
+            self.assertEqual(self.v2.level(config, self.sample(60, config["VIDI_RUNNER_CRITICAL_FREE_GIB"] - 1)), "critical")
+            self.assertEqual(self.v2.level(config, self.sample(99, 0)), "critical")
 
-    def test_reserved_blocks_exhausted_still_reclaims(self):
-        _, calls, report = self.run_check([105, 105, 105])
-        self.assertEqual(len(calls), 6)
-        self.assertEqual(report["used_percent"], 100)
-        self.assertEqual(report["free_bytes"], 0)
+    @unittest.skipUnless(os.name == "posix", "Docker command double requires POSIX executable semantics")
+    def test_shared_cleanup_only_uses_owned_label(self):
+        with patch.dict(os.environ, {"PATH": str(self.bin) + ":" + os.environ["PATH"], "DOCKER_CALLS": str(self.commands)}):
+            for tier in ("routine", "pressure", "critical"):
+                self.assertTrue(self.v2.docker_prune(self.defaults("shared"), tier))
+        calls = [json.loads(line) for line in self.commands.read_text().splitlines()]
+        self.assertEqual(len(calls), 12)
+        for call in calls:
+            self.assertNotIn("builder", call)
+            self.assertNotIn("system", call)
+            self.assertIn("label=vidi.ci.ephemeral=true", call)
+            self.assertNotIn("until=72h", call)
+        self.assertEqual({call[0] for call in calls}, {"image", "container", "network", "volume"})
 
-    def test_reporting_failure_keeps_local_cleanup(self):
-        result, calls, report = self.run_check([92, 92, 70], TEST_REPORT_FAIL="1")
-        self.assertEqual(len(calls), 6)
-        self.assertEqual(report["used_percent"], 70)
-        self.assertIn("reporting failed", result.stdout)
-        self.assertNotIn("DO-NOT-LOG-SECRET", result.stdout + result.stderr)
+    @unittest.skipUnless(os.name == "posix", "Docker command double requires POSIX executable semantics")
+    def test_dedicated_levels_and_volume_label(self):
+        with patch.dict(os.environ, {"PATH": str(self.bin) + ":" + os.environ["PATH"], "DOCKER_CALLS": str(self.commands)}):
+            for tier in ("routine", "pressure", "critical"):
+                self.assertTrue(self.v2.docker_prune(self.config, tier))
+        calls = [json.loads(line) for line in self.commands.read_text().splitlines()]
+        self.assertEqual(len(calls), 15)
+        self.assertIn("until=72h", calls[0])
+        self.assertIn("until=24h", calls[5])
+        self.assertEqual(calls[10][:2], ["builder", "prune"])
+        self.assertFalse(any(arg.startswith("until=") for arg in calls[10]))
+        for call in calls:
+            if call[0] == "volume": self.assertIn("label=vidi.ci.ephemeral=true", call)
 
-    def test_missing_health_config_keeps_local_cleanup(self):
-        _, calls, report = self.run_check(
-            [80, 70], VIDI_RUNNER_HEALTH_KEY="", VIDI_RUNNER_HEALTH_URL=""
-        )
-        self.assertEqual(len(calls), 3)
-        self.assertIsNone(report)
+    def test_admission_rejects_low_disk_even_when_unrelated_workloads_caused_it(self):
+        config = self.defaults("shared")
+        fd = os.open(self.base / "gate", os.O_CREAT | os.O_RDONLY, 0o644)
+        with (patch.object(self.v2, "settings", return_value=config), patch.object(self.v2, "roots", return_value=[]),
+              patch.object(self.v2, "locked", return_value=fd), patch.object(self.v2, "workers", return_value=1),
+              patch.object(self.v2, "disk", side_effect=[self.sample(99, 1), self.sample(99, 1)]),
+              patch.object(self.v2, "clean", return_value=True) as clean):
+            with self.assertRaisesRegex(ValueError, "hard free-space floor"):
+                self.v2.admit()
+            clean.assert_called_once()
 
-    def test_non_https_and_credential_urls_never_report(self):
-        for url in (
-            "http://core.example/health",
-            "https://user:secret@core.example/health",
-            "https://core.example/health?key=secret",
-        ):
-            with self.subTest(url=url):
-                _, _, report = self.run_check([74], VIDI_RUNNER_HEALTH_URL=url)
-                self.assertIsNone(report)
+    def test_reporting_failure_is_bounded_and_does_not_raise(self):
+        config = self.defaults("shared")
+        config.update({"VIDI_RUNNER_NAME": "nexum", "VIDI_RUNNER_DISK_PATH": "/",
+                       "VIDI_RUNNER_HEALTH_URL": "https://example.invalid/runner-health",
+                       "VIDI_RUNNER_HEALTH_KEY": "secret" * 8})
+        output = io.StringIO()
+        with (patch.object(self.v2, "diagnostics", return_value={}),
+              patch.object(self.v2.urllib.request, "build_opener", side_effect=OSError("secret" * 8)),
+              contextlib.redirect_stdout(output)):
+            self.v2.report(config, self.sample(99, 1), self.v2.GIB, "critical", "succeeded", [])
+        self.assertIn("reporting failed", output.getvalue())
+        self.assertNotIn("secret", output.getvalue())
 
-    def test_active_job_and_broken_guard_skip_all_cleanup(self):
-        for code, status in (("1", "job_active"), ("2", "guard_unavailable")):
-            with self.subTest(code=code):
-                _, calls, report = self.run_check([95], TEST_GUARD=code)
-                self.assertEqual(calls, [])
-                self.assertEqual(report["cleanup_status"], status)
-                self.assertEqual(report["used_percent"], 95)
+    def test_second_worker_below_ten_gib_rejected_without_cleanup(self):
+        fd = os.open(self.base / "gate", os.O_CREAT | os.O_RDONLY, 0o644)
+        with (patch.object(self.v2, "settings", return_value=self.defaults("shared")),
+              patch.object(self.v2, "roots", return_value=[]), patch.object(self.v2, "locked", return_value=fd),
+              patch.object(self.v2, "workers", return_value=2),
+              patch.object(self.v2, "disk", return_value=self.sample(75, 9)),
+              patch.object(self.v2, "clean") as clean):
+            with self.assertRaisesRegex(ValueError, "concurrent job"):
+                self.v2.admit()
+            clean.assert_not_called()
 
-    def test_workspace_unavailable_is_not_zero(self):
-        _, _, report = self.run_check(
-            [74], VIDI_RUNNER_WORK_DIR=str(self.root / "missing")
-        )
-        self.assertIsNone(report["runner_work_bytes"])
-        self.assertEqual(report["runner_work_status"], "unavailable")
+    def test_second_worker_also_respects_higher_configured_hard_floor(self):
+        config = self.defaults("shared")
+        config["VIDI_RUNNER_ADMISSION_FREE_GIB"] = 12
+        fd = os.open(self.base / "gate", os.O_CREAT | os.O_RDONLY, 0o644)
+        with (patch.object(self.v2, "settings", return_value=config),
+              patch.object(self.v2, "roots", return_value=[]), patch.object(self.v2, "locked", return_value=fd),
+              patch.object(self.v2, "workers", return_value=2),
+              patch.object(self.v2, "disk", return_value=self.sample(75, 11)),
+              patch.object(self.v2, "clean") as clean):
+            with self.assertRaisesRegex(ValueError, "hard free-space floor"):
+                self.v2.admit()
+            clean.assert_not_called()
 
-    def test_concurrent_maintenance_and_job_start_are_locked(self):
-        (self.root / "samples").write_text("[80,80,70]")
-        first = subprocess.Popen(
-            ["bash", str(self.script)],
-            env={**self.env, "TEST_BLOCK_DOCKER": "1"},
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        self.addCleanup(lambda: first.poll() is None and first.kill())
-        deadline = time.monotonic() + 10
-        while not (self.root / "docker_started").exists():
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.02)
-        second = subprocess.run(
-            ["bash", str(self.script)],
-            check=False,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-        self.assertEqual(second.returncode, 0)
-        self.assertIn("already running", second.stdout)
-        hook = self.root / "hook.sh"
-        hook.write_text(
-            (ROOT / "deploy/runner-job-start.sh")
-            .read_text()
-            .replace("/var/lib/vidi-runner-maintenance/host.lock", str(self.lock))
-        )
-        job = subprocess.Popen(
-            ["bash", str(hook)], stdout=subprocess.PIPE, stderr=subprocess.PIPE
-        )
-        self.addCleanup(lambda: job.poll() is None and job.kill())
-        time.sleep(0.15)
-        self.assertIsNone(job.poll(), "Job passed hook during cleanup")
-        (self.root / "docker_continue").touch()
-        first.communicate(timeout=10)
-        job.communicate(timeout=5)
-        self.assertEqual(first.returncode, 0)
-        self.assertEqual(job.returncode, 0)
+    def test_only_current_worker_may_clean_and_admit_after_remeasurement(self):
+        fd = os.open(self.base / "gate", os.O_CREAT | os.O_RDONLY, 0o644)
+        with (patch.object(self.v2, "settings", return_value=self.config), patch.object(self.v2, "roots", return_value=[]),
+              patch.object(self.v2, "locked", return_value=fd), patch.object(self.v2, "workers", return_value=1),
+              patch.object(self.v2, "disk", side_effect=[self.sample(92, 3), self.sample(68, 11)]),
+              patch.object(self.v2, "clean", return_value=True) as clean):
+            self.v2.admit()
+            clean.assert_called_once()
 
-    def start_check(self, samples, **env):
-        (self.root / "samples").write_text(json.dumps(samples))
-        process = subprocess.Popen(
-            ["bash", str(self.script)],
-            env={**self.env, **env},
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+    @unittest.skipUnless(os.name == "posix", "fd-pinned cleanup is Linux-only")
+    def test_toolcache_retention_unknown_and_malformed_are_preserved(self):
+        root = self.base / "runner"
+        tool = root / "_work/_tool"
+        for family in ("Python", "go", "node", "Java_Zulu_jdk", "Android"):
+            for version in ("1.0.0", "2.0.0", "3.0.0", "malformed"):
+                version_dir = tool / family / version
+                (version_dir / "x64").mkdir(parents=True)
+                (version_dir / "x64.complete").touch()
+        self.assertTrue(self.v2.trim_tools(root, "pressure"))
+        self.assertTrue((tool / "Python/2.0.0").exists())
+        self.assertFalse((tool / "Python/1.0.0").exists())
+        self.assertFalse((tool / "Java_Zulu_jdk/2.0.0").exists())
+        self.assertTrue((tool / "Android/1.0.0").exists())
+        self.assertTrue((tool / "Python/malformed").exists())
+        self.assertTrue(self.v2.trim_tools(root, "critical"))
+        self.assertFalse((tool / "Python/2.0.0").exists())
+        self.assertTrue((tool / "Python/3.0.0").exists())
 
-        def finish():
-            for name in ("df", "du", "report", "docker"):
-                (self.root / (name + "_continue")).touch()
-            process.communicate(timeout=10)
+    @unittest.skipUnless(os.name == "posix", "fd-pinned cleanup is Linux-only")
+    def test_temp_and_diag_age_cleanup_preserves_directories_and_update(self):
+        root = self.base / "runner"
+        temp = root / "_work/_temp"
+        diag = root / "_diag"
+        update = root / "_work/_update"
+        temp.mkdir(parents=True); diag.mkdir(); update.mkdir()
+        old_temp = temp / "old"; old_temp.write_text("discard")
+        old_diag = diag / "old.log"; old_diag.write_text("discard")
+        (update / "keep").write_text("runner update")
+        old = time.time() - 30 * 24 * 3600
+        os.utime(old_temp, (old, old)); os.utime(old_diag, (old, old))
+        self.assertTrue(self.v2.remove_old_entries(temp, 24))
+        self.assertTrue(self.v2.remove_old_entries(diag, 336))
+        self.assertTrue(temp.is_dir() and diag.is_dir())
+        self.assertFalse(old_temp.exists() or old_diag.exists())
+        self.assertEqual((update / "keep").read_text(), "runner update")
 
-        self.addCleanup(finish)
-        return process
+    @unittest.skipUnless(os.name == "posix", "fd-pinned cleanup is Linux-only")
+    def test_completed_hook_refuses_outside_and_symlink_paths(self):
+        root = self.base / "runner"
+        (root / "_work/_temp").mkdir(parents=True)
+        outside = self.base / "outside"; outside.mkdir()
+        (outside / "keep").write_text("keep")
+        link = root / "_work/_temp/link"
+        try:
+            link.symlink_to(outside, target_is_directory=True)
+        except OSError:
+            pass  # Windows without Developer Mode still exercises outside-path refusal.
+        fd = os.open(self.base / "gate", os.O_CREAT | os.O_RDONLY, 0o644)
+        with (patch.object(self.v2, "roots", return_value=[root]), patch.object(self.v2, "locked", return_value=fd),
+              patch.dict(os.environ, {"RUNNER_TEMP": str(root / "_work/_temp"), "GITHUB_WORKSPACE": str(outside),
+                                   "GITHUB_REPOSITORY": "ilgax/Vidi"})):
+            self.v2.complete()
+        self.assertEqual((outside / "keep").read_text(), "keep")
+        self.assertFalse(link.exists())
+        (root / "_work/_temp").rmdir()
+        (root / "_work/_temp").symlink_to(outside, target_is_directory=True)
+        fd = os.open(self.base / "gate", os.O_RDONLY)
+        with (patch.object(self.v2, "roots", return_value=[root]), patch.object(self.v2, "locked", return_value=fd),
+              patch.dict(os.environ, {"RUNNER_TEMP": str(root / "_work/_temp"), "GITHUB_WORKSPACE": str(outside),
+                                   "GITHUB_REPOSITORY": "ilgax/Vidi"})):
+            with self.assertRaises(OSError):
+                self.v2.complete()
+        self.assertEqual((outside / "keep").read_text(), "keep")
 
-    def wait_marker(self, name):
-        deadline = time.monotonic() + 10
-        while not (self.root / name).exists():
-            self.assertLess(time.monotonic(), deadline, name)
-            time.sleep(0.02)
-
-    def pass_job_hook(self):
-        hook = self.root / "hook.sh"
-        hook.write_text(
-            (ROOT / "deploy/runner-job-start.sh")
-            .read_text()
-            .replace("/var/lib/vidi-runner-maintenance/host.lock", str(self.lock))
-        )
-        result = subprocess.run(
-            ["bash", str(hook)], capture_output=True, timeout=2, check=False
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_healthy_check_does_not_acquire_job_gate(self):
-        # A missing job gate would fail any attempt to open it, but a healthy
-        # check must still reach reporting and admit a job after it is restored.
-        self.lock.unlink()
-        process = self.start_check([74], TEST_BLOCK_REPORT="1")
-        self.wait_marker("report_started")
-        self.lock.touch()
-        self.pass_job_hook()
-        self.assertIsNone(process.poll())
-
-    def test_reporting_releases_job_gate_but_retains_singleton(self):
-        process = self.start_check([92, 92, 92, 70], TEST_BLOCK_REPORT="1")
-        self.wait_marker("report_started")
-        self.pass_job_hook()
-        self.assertIsNone(process.poll())
-        second = subprocess.run(
-            ["bash", str(self.script)],
-            env=self.env,
-            capture_output=True,
-            text=True,
-            timeout=2,
-            check=False,
-        )
-        self.assertEqual(second.returncode, 0)
-        self.assertIn("already running", second.stdout)
-        report = json.loads((self.root / "report").read_text())
-        self.assertEqual(report["cleanup_level"], "aggressive")
-
-    def test_workspace_measurement_does_not_hold_job_gate(self):
-        process = self.start_check([80, 80, 70], TEST_BLOCK_DU="1")
-        self.wait_marker("du_started")
-        self.pass_job_hook()
-        self.assertIsNone(process.poll())
-
-    def test_job_arriving_after_initial_measurement_prevents_cleanup(self):
-        process = self.start_check([90, 90, 90], TEST_BLOCK_DF="1")
-        self.wait_marker("df_started")
-        self.pass_job_hook()
-        (self.root / "job_active").touch()
-        (self.root / "df_continue").touch()
-        out, err = process.communicate(timeout=10)
-        self.assertEqual(process.returncode, 0, err)
-        self.assertIn("cleanup_status=job_active", out)
-        self.assertNotIn('"docker"', (self.root / "calls").read_text())
-
-    def test_usage_falling_before_gate_remeasurement_does_not_prune(self):
-        process = self.start_check([80, 70])
-        out, err = process.communicate(timeout=10)
-        self.assertEqual(process.returncode, 0, err)
-        self.assertIn("state=healthy", out)
-        self.assertNotIn('"docker"', (self.root / "calls").read_text())
-
-    def test_cleanup_has_no_destructive_fallback(self):
-        source = (ROOT / "deploy/runner-maintenance.sh").read_text()
-        for forbidden in (
-            "volume prune",
-            "--volumes",
-            "/var/lib/docker",
-            "/var/lib/containerd",
-            "rm -",
-            "find ",
-        ):
+    def test_source_has_no_generic_shared_cleanup_or_daemon_deletion(self):
+        source = (ROOT / "deploy/runner-maintenance-v2.py").read_text()
+        for forbidden in ("docker system prune", "/var/lib/docker", "/var/lib/containerd", "_update).unlink", "Android SDK"):
             self.assertNotIn(forbidden, source)
+        self.assertIn('if mode == "dedicated"', source)
+        self.assertIn('"--filter", LABEL', source)
+
+    def test_shared_cleanup_never_vacuums_journal(self):
+        with (patch.object(self.v2, "docker_prune", return_value=True),
+              patch.object(self.v2.subprocess, "run") as run):
+            self.assertTrue(self.v2.clean(self.defaults("shared"), "critical", []))
+            run.assert_not_called()
+
+    @unittest.skipUnless(os.name == "posix", "doctor checks Linux ownership and systemd")
+    def test_doctor_success_missing_hook_and_invalid_mode(self):
+        import contextlib
+        import io
+        import types
+        library = self.base / "lib"; library.mkdir()
+        state = self.base / "state"; state.mkdir()
+        for name in ("runner-maintenance.sh", "runner-maintenance-v2.py", "runner-job-start.sh",
+                     "runner-job-completed.sh", "runner-job-guard.py"):
+            (library / name).touch(); (library / name).chmod(0o755)
+        for name, mode in (("maintenance.lock", 0o600), ("host.lock", 0o644)):
+            path = state / name; path.touch(); path.chmod(mode)
+        actual_stat = Path.stat
+        def root_stat(path, *args, **kwargs):
+            info = actual_stat(path, *args, **kwargs)
+            return types.SimpleNamespace(st_mode=info.st_mode, st_uid=0, st_nlink=info.st_nlink)
+        healthy = types.SimpleNamespace(returncode=0)
+        with (patch.object(self.v2, "BASE", state), patch.object(self.v2, "LIB", library),
+              patch.object(Path, "stat", root_stat), patch.object(self.v2, "settings", return_value=self.config),
+              patch.object(self.v2, "disk", return_value=self.sample(60, 15)),
+              patch.object(self.v2, "roots", return_value=[self.base / "runner"]),
+              patch.object(self.v2, "diagnostics", return_value={"runner_update": (123, "measured")}),
+              patch.object(self.v2.subprocess, "run", return_value=healthy)):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(self.v2.doctor(), 0)
+            self.assertIn("Result: HEALTHY", output.getvalue())
+            self.assertNotIn("health key", output.getvalue().lower())
+            (library / "runner-job-completed.sh").unlink()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertNotEqual(self.v2.doctor(), 0)
+        with patch.object(self.v2, "settings", side_effect=ValueError("Invalid host mode")):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertNotEqual(self.v2.doctor(), 0)
 
 
 class GuardTests(unittest.TestCase):
+    def test_v1_defaults_migrate_and_operator_override_survives(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config = Path(temp) / "runner-maintenance.env"
+            config.write_text("# preserve\nVIDI_RUNNER_CLEANUP_THRESHOLD=75\nVIDI_RUNNER_WARNING_THRESHOLD=81\n"
+                              "VIDI_RUNNER_CRITICAL_THRESHOLD=90\nVIDI_RUNNER_RESOLVE_THRESHOLD=75\n"
+                              "VIDI_RUNNER_CACHE_MAX_AGE=168h\nVIDI_RUNNER_HEALTH_KEY=secret-value\n")
+            migrated, public = GUARD.prepare_config(config, "shared")
+            self.assertIn(b"VIDI_RUNNER_HOST_MODE=shared", migrated)
+            self.assertIn(b"VIDI_RUNNER_CLEANUP_THRESHOLD=70", migrated)
+            self.assertIn(b"VIDI_RUNNER_RESOLVE_THRESHOLD=70", migrated)
+            self.assertIn(b"VIDI_RUNNER_CACHE_MAX_AGE=72h", migrated)
+            self.assertIn(b"VIDI_RUNNER_CLEANUP_FREE_GIB=15", migrated)
+            self.assertIn(b"VIDI_RUNNER_WARNING_THRESHOLD=81", migrated)
+            self.assertIn(b"VIDI_RUNNER_HEALTH_KEY=secret-value", migrated)
+            self.assertNotIn(b"secret-value", public)
+            with self.assertRaisesRegex(ValueError, "--host-mode"):
+                GUARD.prepare_config(config, None)
+
+    def test_custom_completed_hook_is_rejected_without_any_changes(self):
+        roots, registry, _ = self.retirement_fixture()
+        first = roots[0] / ".env"
+        second = roots[1] / ".env"
+        first.write_text("UNRELATED=keep\n")
+        second.write_text(f"{GUARD.COMPLETED_KEY}=/custom/completed\n")
+        before = first.read_bytes(), registry.read_bytes()
+        with patch.object(GUARD, "runner_processes", return_value=[]):
+            with self.assertRaisesRegex(ValueError, "Existing completed-job hook"):
+                GUARD.install_hooks(roots, registry)
+        self.assertEqual((first.read_bytes(), registry.read_bytes()), before)
+
     def retirement_fixture(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -382,7 +362,7 @@ class GuardTests(unittest.TestCase):
             (root / "bin/Runner.Listener").touch()
             (root / ".runner").touch()
             (root / ".env").write_text(
-                f"SECRET=keep\n{GUARD.HOOK_KEY}={GUARD.HOOK}\nOTHER=keep-too\n"
+                f"SECRET=keep\n{GUARD.HOOK_KEY}={GUARD.HOOK}\n{GUARD.COMPLETED_KEY}={GUARD.COMPLETED_HOOK}\nOTHER=keep-too\n"
             )
         registry = base / "registry"
         registry.write_bytes(GUARD.registry_bytes(roots))
@@ -480,7 +460,7 @@ class GuardTests(unittest.TestCase):
             root = base / "runner"
             (root / "bin").mkdir(parents=True)
             (root / "bin/Runner.Listener").touch()
-            (root / ".env").write_text(f"{GUARD.HOOK_KEY}={GUARD.HOOK}\n")
+            (root / ".env").write_text(f"{GUARD.HOOK_KEY}={GUARD.HOOK}\n{GUARD.COMPLETED_KEY}={GUARD.COMPLETED_HOOK}\n")
             registry = base / "registry"
             registry.write_text(str(root) + "\n")
             proc = base / "proc"
@@ -570,6 +550,7 @@ class InstallerTests(unittest.TestCase):
             command = [
                 "bash",
                 str(source / "install-runner-maintenance.sh"),
+                "--host-mode", "dedicated",
                 str(runner),
             ]
             first = subprocess.run(
@@ -582,7 +563,7 @@ class InstallerTests(unittest.TestCase):
             )
             self.assertEqual(first.returncode, 0, first.stderr)
             config = dest / "etc/vidi/runner-maintenance.env"
-            config.write_text("VIDI_RUNNER_HEALTH_KEY=preserve-this-secret\n")
+            config.write_text(config.read_text().replace("VIDI_RUNNER_HEALTH_KEY=", "VIDI_RUNNER_HEALTH_KEY=preserve-this-secret"))
             lock = dest / "var/lib/vidi-runner-maintenance/host.lock"
             inode = lock.stat().st_ino
             singleton = dest / "var/lib/vidi-runner-maintenance/maintenance.lock"
@@ -597,9 +578,7 @@ class InstallerTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(second.returncode, 0, second.stderr)
-            self.assertEqual(
-                config.read_text(), "VIDI_RUNNER_HEALTH_KEY=preserve-this-secret\n"
-            )
+            self.assertIn("VIDI_RUNNER_HEALTH_KEY=preserve-this-secret", config.read_text())
             self.assertEqual(config.stat().st_mode & 0o777, 0o600)
             self.assertEqual(lock.stat().st_ino, inode)
             self.assertEqual(lock.stat().st_mode & 0o777, 0o644)
@@ -621,7 +600,7 @@ class InstallerTests(unittest.TestCase):
             (other / "bin/Runner.Listener").touch()
             (other / ".runner").touch()
             additive = subprocess.run(
-                [*command[:2], str(other)],
+                [*command[:4], str(other)],
                 env=env,
                 capture_output=True,
                 timeout=10,
@@ -642,9 +621,7 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(GUARD.registered_roots(registry), {other})
             self.assertEqual((runner / ".env").read_bytes(), b"EXISTING=keep\n\n")
             self.assertEqual((other / ".env").read_bytes(), other_env)
-            self.assertEqual(
-                config.read_text(), "VIDI_RUNNER_HEALTH_KEY=preserve-this-secret\n"
-            )
+            self.assertIn("VIDI_RUNNER_HEALTH_KEY=preserve-this-secret", config.read_text())
 
     def test_runtime_install_failure_never_modifies_runner_environment(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -677,7 +654,7 @@ class InstallerTests(unittest.TestCase):
                 command.chmod(0o755)
             dest = base / "stage"
             result = subprocess.run(
-                ["bash", str(source / "install-runner-maintenance.sh"), str(runner)],
+                ["bash", str(source / "install-runner-maintenance.sh"), "--host-mode", "dedicated", str(runner)],
                 env={
                     **os.environ,
                     "PATH": str(fakebin) + ":" + os.environ["PATH"],
