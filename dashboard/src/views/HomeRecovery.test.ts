@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {beforeEach, afterEach, expect, it, vi} from 'vitest'
-import {mount, type VueWrapper} from '@vue/test-utils'
+import {flushPromises, mount, type VueWrapper} from '@vue/test-utils'
 import {createI18n} from 'vue-i18n'
 import HomeView from './HomeView.vue'
 import en from '../i18n/locales/en.json'
@@ -11,16 +11,29 @@ vi.mock('../stores/auth', () => ({useAuthStore: () => ({effectiveRole: 'teacher'
 vi.mock('../stores/ws', () => ({useWsStore: () => ({status: 'connected', on(topic: string, callback: () => void) {if (!listeners.has(topic)) listeners.set(topic, new Set()); listeners.get(topic)!.add(callback)}, off(topic: string, callback: () => void) {listeners.get(topic)?.delete(callback)}})}))
 let wrapper: VueWrapper | undefined
 const response = (data: unknown) => ({data: {data}})
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {resolve = resolvePromise; reject = rejectPromise})
+  return {promise, resolve, reject}
+}
+function studentRows(count: number) {
+  return Array.from({length: count}, (_, index) => ({id: `student-${index}`, name: `Student ${index}`, surname: 'Fixture'}))
+}
+function deviceRows(count: number) {
+  return Array.from({length: count}, (_, index) => ({id: `device-${index}`, student_id: `student-${index}`}))
+}
+function defaultGet(url: string) {
+  if (url.endsWith('/incidents/counts')) return counts()
+  if (url.endsWith('/dns-logs')) return feed()
+  if (url.endsWith('/dns-stats')) return Promise.resolve(response({total: 1, blocked: 0, top_domains: [], chart: {window: 'today', generated_at: new Date().toISOString(), activity: [], breakdown: []}}))
+  return Promise.resolve(response([]))
+}
 beforeEach(() => {
   vi.useFakeTimers(); vi.clearAllMocks(); listeners.clear(); invalidateRefreshScope()
   Object.defineProperty(document, 'hidden', {value: false, configurable: true})
   counts.mockResolvedValue(response({teacher: 7, dev: 0})); feed.mockResolvedValue(response({items: []}))
-  get.mockImplementation((url: string) => {
-    if (url.endsWith('/incidents/counts')) return counts()
-    if (url.endsWith('/dns-logs')) return feed()
-    if (url.endsWith('/dns-stats')) return Promise.resolve(response({total: 1, blocked: 0, top_domains: [], chart: {window: 'today', generated_at: new Date().toISOString(), activity: [], breakdown: []}}))
-    return Promise.resolve(response([]))
-  })
+  get.mockImplementation(defaultGet)
 })
 afterEach(() => {wrapper?.unmount(); wrapper = undefined; invalidateRefreshScope(); vi.useRealTimers()})
 function home() {
@@ -56,4 +69,93 @@ it('defers hidden startup and repairs the history independently of successful st
   expect(view.text()).toContain('recovered.example')
   expect(post).not.toHaveBeenCalled()
   view.unmount(); expect(vi.getTimerCount()).toBe(0)
+})
+
+it('shows the initial skeleton until the first workspace reads settle, then renders the dashboard', async () => {
+  const students = deferred<ReturnType<typeof response>>()
+  const devices = deferred<ReturnType<typeof response>>()
+  get.mockImplementation((url: string) => {
+    if (url.endsWith('/teacher/students')) return students.promise
+    if (url.endsWith('/teacher/devices')) return devices.promise
+    return defaultGet(url)
+  })
+
+  const view = home()
+  expect(view.find('.skeleton').exists()).toBe(true)
+  await vi.advanceTimersByTimeAsync(300)
+  expect(view.find('.skeleton').exists()).toBe(true)
+
+  students.resolve(response(studentRows(2)))
+  devices.resolve(response(deviceRows(1)))
+  await flushPromises()
+  await view.vm.$nextTick()
+  expect(view.find('.skeleton').exists()).toBe(false)
+  expect(view.find('.overview-stats').exists()).toBe(true)
+})
+
+it('keeps the rendered dashboard visible during an automatic refresh and applies new values in place', async () => {
+  let studentReads = 0
+  let deviceReads = 0
+  const studentRefresh = deferred<ReturnType<typeof response>>()
+  const deviceRefresh = deferred<ReturnType<typeof response>>()
+  get.mockImplementation((url: string) => {
+    if (url.endsWith('/teacher/students')) {
+      studentReads++
+      return studentReads === 1 ? Promise.resolve(response(studentRows(1))) : studentRefresh.promise
+    }
+    if (url.endsWith('/teacher/devices')) {
+      deviceReads++
+      return deviceReads === 1 ? Promise.resolve(response(deviceRows(1))) : deviceRefresh.promise
+    }
+    return defaultGet(url)
+  })
+
+  const view = home()
+  await vi.advanceTimersByTimeAsync(1000)
+  await flushPromises()
+  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('1')
+  expect(view.findAll('.overview-stat strong')[1]!.text()).toBe('1')
+
+  for (const callback of listeners.get('reconcile') ?? []) callback()
+  await vi.advanceTimersByTimeAsync(300)
+  expect(studentReads).toBe(2)
+  expect(deviceReads).toBe(2)
+  expect(view.find('.skeleton').exists()).toBe(false)
+  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('1')
+
+  studentRefresh.resolve(response(studentRows(3)))
+  deviceRefresh.resolve(response(deviceRows(2)))
+  await flushPromises()
+  await view.vm.$nextTick()
+  expect(view.find('.skeleton').exists()).toBe(false)
+  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('3')
+  expect(view.findAll('.overview-stat strong')[1]!.text()).toBe('2')
+})
+
+it('keeps the last dashboard values visible when a background refresh fails', async () => {
+  let studentReads = 0
+  let deviceReads = 0
+  get.mockImplementation((url: string) => {
+    if (url.endsWith('/teacher/students')) {
+      studentReads++
+      return studentReads === 1 ? Promise.resolve(response(studentRows(2))) : Promise.reject(new Error('students unavailable'))
+    }
+    if (url.endsWith('/teacher/devices')) {
+      deviceReads++
+      return deviceReads === 1 ? Promise.resolve(response(deviceRows(2))) : Promise.reject(new Error('devices unavailable'))
+    }
+    return defaultGet(url)
+  })
+
+  const view = home()
+  await vi.advanceTimersByTimeAsync(1000)
+  await flushPromises()
+  for (const callback of listeners.get('resync_required') ?? []) callback()
+  await vi.advanceTimersByTimeAsync(300)
+  await flushPromises()
+
+  expect(view.find('.skeleton').exists()).toBe(false)
+  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('2')
+  expect(view.findAll('.overview-stat strong')[1]!.text()).toBe('2')
+  expect(view.text()).toContain(en.app.data_stale)
 })
