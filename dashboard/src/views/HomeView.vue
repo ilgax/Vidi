@@ -10,7 +10,7 @@
       <span class="ml-1">{{ $t('home.maintenance.active_desc') }}</span>
     </div>
 
-    <template v-if="loading">
+    <template v-if="initialLoading">
       <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
         <div v-for="i in 3" :key="i" class="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div class="skeleton h-3 w-16"></div>
@@ -253,7 +253,6 @@ const authStore = useAuthStore()
 const {t, locale} = useI18n()
 const isDev = computed(() => authStore.effectiveRole === 'dev')
 
-const loading = ref(true)
 const studentCount = ref<number | null>(null)
 const deviceCount = ref<number | null>(null)
 const incidentCounts = useIncidentCounts()
@@ -589,7 +588,14 @@ const devicesResource = useRefreshResource(currentResourceKey('workspace-devices
 })
 watch(studentsResource.snapshot, rows => {studentCount.value = rows?.length ?? null; studentMap.value = new Map((rows ?? []).map(row => [row.id, row]))})
 watch(devicesResource.snapshot, rows => {deviceCount.value = rows?.length ?? null; deviceMap.value = new Map((rows ?? []).map(row => [row.id, row]))})
-watch([studentsResource.loading, devicesResource.loading], () => {loading.value = studentsResource.loading.value || devicesResource.loading.value})
+// Resource loading covers both the first read and every later refresh. The
+// page skeleton represents the absence of an initial result, so a resource
+// with a snapshot or an initial error must keep the dashboard mounted while
+// its next read is in flight.
+const initialLoading = computed(() =>
+  (studentsResource.snapshot.value === null && studentsResource.error.value === null) ||
+  (devicesResource.snapshot.value === null && devicesResource.error.value === null),
+)
 if (isDev.value) {
   const maintenance = useRefreshResource(currentResourceKey('maintenance'), {
     async read(signal) {const response = await api.get('/teacher/maintenance', {signal}); const value = response.data?.data; if (typeof value?.enabled !== 'boolean') throw new Error('Invalid maintenance state'); return value.enabled as boolean},
