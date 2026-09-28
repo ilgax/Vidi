@@ -1,5 +1,5 @@
 <template>
-  <section v-if="developer" class="rounded-md border border-slate-200 bg-white p-4 space-y-4 shadow-sm dark:border-slate-800 dark:bg-slate-900" data-testid="ios-relay">
+  <section class="rounded-md border border-slate-200 bg-white p-4 space-y-4 shadow-sm dark:border-slate-800 dark:bg-slate-900" data-testid="ios-relay">
     <div class="flex items-center justify-between"><h2 class="font-semibold">{{ text.title }}</h2><button class="btn-secondary text-xs" :disabled="busy" @click="load">{{ text.refresh }}</button></div>
     <p v-if="error" role="alert" class="text-sm text-amber-700 dark:text-amber-300">{{ text.error }}</p>
     <template v-if="status">
@@ -7,7 +7,7 @@
       <p class="text-sm" role="status">{{ label(status.health) }}</p>
       <p v-if="status.authentication !== 'dedicated_pkcs12'" role="alert" class="rounded bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">{{ label(status.authentication) }}</p>
       <p class="text-xs text-slate-500">{{ text.last }}: {{ status.last_authenticated_at ? new Date(status.last_authenticated_at).toLocaleString() : text.none }}</p>
-      <div v-if="developer" class="space-y-2 border-t pt-3 dark:border-slate-700">
+      <div class="space-y-2 border-t pt-3 dark:border-slate-700">
         <label class="text-sm">{{ text.override }}<select v-model="override" class="input mt-1" :disabled="busy"><option value="inherit">{{ text.inherit }}</option><option value="enabled">{{ text.enabled }}</option><option value="disabled">{{ text.disabled }}</option></select></label>
         <button class="btn-secondary" :disabled="busy" @click="saveOverride">{{ text.save }}</button>
         <details v-if="config" class="text-sm"><summary class="cursor-pointer">{{ text.fleet }}</summary>
@@ -39,13 +39,10 @@
 <script setup lang="ts">
 import {computed, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
-import {useAuthStore} from '../stores/auth'
 import api from '../api'
 import {relayCopy, relayStateLabel, type RelayStatus, type RelayConfig, type RelayActivity, activitySummary} from '../iosRelay'
 const props = defineProps<{deviceId: string}>()
 const {locale} = useI18n()
-const auth = useAuthStore()
-const developer = computed(() => auth.effectiveRole === 'dev' && !auth.impersonateUser)
 const text = computed(() => relayCopy(locale.value))
 const label = (value: string) => relayStateLabel(locale.value, value)
 const status = ref<RelayStatus | null>(null), config = ref<RelayConfig | null>(null), activity = ref<RelayActivity | null>(null)
@@ -55,16 +52,15 @@ const totals = computed(() => summary.value.totals), destinations = computed(() 
 const bytes = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`
 let generation = 0
 async function load() {
-  if (!developer.value) return
   const current = ++generation
   busy.value = true; error.value = false
   try {
-    const [s, a, c] = await Promise.all([api.get(`/teacher/devices/${props.deviceId}/relay`), api.get(`/teacher/devices/${props.deviceId}/network-activity`), developer.value ? api.get('/teacher/relay/config') : Promise.resolve(null)])
+    const [s, a, c] = await Promise.all([api.get(`/teacher/devices/${props.deviceId}/relay`), api.get(`/teacher/devices/${props.deviceId}/network-activity`), api.get('/teacher/relay/config')])
     if (current !== generation) return
     status.value = s.data; override.value = s.data.desired.override; activity.value = a.data; config.value = c?.data ? {...c.data, certificate_days: c.data.certificate_days || 30, renew_before_days: c.data.renew_before_days || 7} : null; exclusions.value = config.value?.additional_excluded_domains.join('\n') ?? ''
   } catch { if (current === generation) error.value = true } finally { if (current === generation) busy.value = false }
 }
 async function saveOverride() { busy.value = true; error.value = false; try { await api.put(`/teacher/devices/${props.deviceId}/relay`, {override: override.value}); await load() } catch { error.value = true } finally { busy.value = false } }
 async function saveConfig() { if (!config.value) return; busy.value = true; error.value = false; try { await api.put('/teacher/relay/config', {...config.value, additional_excluded_domains: exclusions.value.split(/[\n,]/).map(s => s.trim()).filter(Boolean)}); await load() } catch { error.value = true } finally { busy.value = false } }
-watch(() => [props.deviceId, developer.value], () => { status.value = null; activity.value = null; config.value = null; void load() }, {immediate: true})
+watch(() => props.deviceId, () => { status.value = null; activity.value = null; config.value = null; void load() }, {immediate: true})
 </script>
