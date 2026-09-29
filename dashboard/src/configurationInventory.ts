@@ -28,7 +28,7 @@ const fieldLabels: Record<string, [string, string]> = {
   ACCESS_TOKEN_EXPIRE_MINUTES: ['Session duration in minutes', 'Oturum süresi (dakika)'],
   RP_NAME: ['Passkey display name', 'Geçiş anahtarı görünen adı'],
   DNS_UPSTREAM: ['Upstream DNS-over-HTTPS resolver', 'Üst DNS-over-HTTPS çözümleyicisi'],
-  SCHOOL_TIMEZONE: ['School timezone', 'Okul saat dilimi'],
+  SCHOOL_TIMEZONE: ['Workspace time zone', 'Çalışma alanı saat dilimi'],
   EXPECTED_COUNTRY: ['Expected country', 'Beklenen ülke'],
   PLAY_INTEGRITY_REQUIRED: ['Require Play Integrity configuration', 'Play Integrity yapılandırmasını zorunlu kıl'],
   DNS_RATE_LIMIT_RATE: ['DNS requests per second', 'Saniyede DNS isteği'],

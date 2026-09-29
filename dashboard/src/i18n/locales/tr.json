@@ -888,7 +888,7 @@
       "captured": "{time} tarihinde alındı",
       "app": "Uygulama",
       "foreground": "Ön plan süresi",
-      "no_usage": "Bu okul günü için ön plan uygulama kullanımı bildirilmedi.",
+      "no_usage": "Bu gün için uygulama kullanımı bildirilmedi.",
       "empty": "Güncel ekran süresi ölçümü yok.",
       "analytics": {
         "title": "Ekran süresi analizi",
@@ -1984,7 +1984,7 @@
       "day": "gün sonuna kadar"
     },
     "reason": {
-      "schoolwork": "Okul çalışması",
+      "schoolwork": "Ödev",
       "teacher": "Öğretmenim istedi",
       "break": "Kişisel / mola",
       "other": "Diğer"

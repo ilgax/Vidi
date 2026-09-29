@@ -111,12 +111,12 @@
     <string name="app_block_message">This app is blocked by your teacher policy.</string>
     <string name="app_block_reason_temporarily_blocked">This app is temporarily blocked.</string>
     <string name="app_block_reason_always_blocked">This app is always blocked by teacher policy.</string>
-    <string name="app_block_reason_curfew">This app is blocked during the school curfew.</string>
+    <string name="app_block_reason_curfew">This app is blocked during quiet hours.</string>
     <string name="app_block_reason_daily_limit">Your daily allowance for this app is used.</string>
     <string name="app_block_reason_weekly_limit">Your weekly allowance for this app is used.</string>
     <string name="app_block_reason_conservative">This app stays blocked until trusted time is available.</string>
     <string name="app_block_boundary_temporarily_blocked">Temporary block ends at %1$s.</string>
-    <string name="app_block_boundary_curfew">Curfew ends at %1$s.</string>
+    <string name="app_block_boundary_curfew">Quiet hours end at %1$s.</string>
     <string name="app_block_boundary_daily_limit">Daily limit resets at %1$s.</string>
     <string name="app_block_boundary_weekly_limit">Weekly limit resets Monday at %1$s.</string>
     <string name="app_block_go_home">Go Home</string>
@@ -144,7 +144,7 @@
     <string name="access_denied">Access request denied</string>
     <string name="access_approved_message">%1$s is temporarily available.</string>
     <string name="access_denied_message">Your request to use %1$s was not approved.</string>
-    <string-array name="access_reasons"><item>Schoolwork</item><item>Teacher asked me</item><item>Personal / break</item><item>Other</item></string-array>
+    <string-array name="access_reasons"><item>Homework</item><item>Teacher asked me</item><item>Personal / break</item><item>Other</item></string-array>
     <string-array name="access_durations"><item>10 minutes</item><item>30 minutes</item><item>1 hour</item><item>Until end of day</item></string-array>
     <string name="app_block_unknown_app">Blocked app</string>
 </resources>

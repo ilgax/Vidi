@@ -111,12 +111,12 @@
     <string name="app_block_message">Bu uygulama öğretmeninizin politikası nedeniyle engellendi.</string>
     <string name="app_block_reason_temporarily_blocked">Bu uygulama geçici olarak engellendi.</string>
     <string name="app_block_reason_always_blocked">Bu uygulama öğretmen politikası nedeniyle her zaman engellidir.</string>
-    <string name="app_block_reason_curfew">Bu uygulama okul saat kısıtı sırasında engellidir.</string>
+    <string name="app_block_reason_curfew">Bu uygulama sessiz saatlerde engellidir.</string>
     <string name="app_block_reason_daily_limit">Bu uygulamanın günlük kullanım hakkı doldu.</string>
     <string name="app_block_reason_weekly_limit">Bu uygulamanın haftalık kullanım hakkı doldu.</string>
     <string name="app_block_reason_conservative">Bu uygulama, güvenilir saat bilgisi ulaşana kadar engellenir.</string>
     <string name="app_block_boundary_temporarily_blocked">Geçici engel %1$s tarihinde sona eriyor.</string>
-    <string name="app_block_boundary_curfew">Okul saat kısıtı %1$s tarihinde sona eriyor.</string>
+    <string name="app_block_boundary_curfew">Sessiz saatler %1$s itibarıyla sona eriyor.</string>
     <string name="app_block_boundary_daily_limit">Günlük hak %1$s tarihinde sıfırlanır.</string>
     <string name="app_block_boundary_weekly_limit">Haftalık hak Pazartesi %1$s tarihinde sıfırlanır.</string>
     <string name="app_block_go_home">Ana ekrana dön</string>
@@ -144,7 +144,7 @@
     <string name="access_denied">Erişim isteği reddedildi</string>
     <string name="access_approved_message">%1$s geçici olarak kullanılabilir.</string>
     <string name="access_denied_message">%1$s için erişim isteğiniz onaylanmadı.</string>
-    <string-array name="access_reasons"><item>Okul çalışması</item><item>Öğretmenim istedi</item><item>Kişisel / mola</item><item>Diğer</item></string-array>
+    <string-array name="access_reasons"><item>Ödev</item><item>Öğretmenim istedi</item><item>Kişisel / mola</item><item>Diğer</item></string-array>
     <string-array name="access_durations"><item>10 dakika</item><item>30 dakika</item><item>1 saat</item><item>Gün sonuna kadar</item></string-array>
     <string name="app_block_unknown_app">Engellenen uygulama</string>
 </resources>
