@@ -4,18 +4,18 @@
     class="relative"
     :data-reduced-motion="reducedMotion ? 'true' : 'false'"
   >
-    <div class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium">
+    <div class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium">
       <button
         type="button"
-        class="inline-flex items-center gap-2 rounded-full px-2.5 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900"
+        class="inline-flex items-center gap-2 rounded-full px-2.5 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900"
         :class="activeStatus === 'allowed'
-          ? 'bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-200'
-          : 'text-slate-600 hover:bg-blue-50 dark:text-slate-300 dark:hover:bg-blue-500/10'"
+          ? 'bg-brand-100 text-brand-800 dark:bg-brand-500/20 dark:text-brand-200'
+          : 'text-slate-600 hover:bg-brand-50 dark:text-slate-300 dark:hover:bg-brand-500/10'"
         :aria-pressed="activeStatus === 'allowed'"
         data-testid="dns-activity-allowed"
         @click="emit('select-status', 'allowed')"
       >
-        <span class="h-2.5 w-2.5 rounded-full bg-blue-500"></span>
+        <span class="h-2.5 w-2.5 rounded-full bg-brand-500"></span>
         {{ labels.allowed }}
       </button>
       <button
@@ -43,17 +43,17 @@
       <desc :id="descriptionId">{{ labels.description }}</desc>
       <defs>
         <linearGradient :id="allowedGradientId" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#4c9aff" stop-opacity="0.36" />
-          <stop offset="100%" stop-color="#4c9aff" stop-opacity="0.04" />
+          <stop offset="0%" stop-color="#3f7a5d" stop-opacity="0.36" />
+          <stop offset="100%" stop-color="#3f7a5d" stop-opacity="0.04" />
         </linearGradient>
         <linearGradient :id="blockedGradientId" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#f43f5e" stop-opacity="0.3" />
-          <stop offset="100%" stop-color="#f43f5e" stop-opacity="0.04" />
+          <stop offset="0%" stop-color="#c0604f" stop-opacity="0.3" />
+          <stop offset="100%" stop-color="#c0604f" stop-opacity="0.04" />
         </linearGradient>
       </defs>
       <g v-if="hasActivity">
-        <path :d="geometry.allowedArea" :fill="`url(#${allowedGradientId})`" pointer-events="none" />
-        <path :d="geometry.blockedArea" :fill="`url(#${blockedGradientId})`" pointer-events="none" />
+        <path class="chart-area" :d="geometry.allowedArea" :fill="`url(#${allowedGradientId})`" pointer-events="none" />
+        <path class="chart-area" :d="geometry.blockedArea" :fill="`url(#${blockedGradientId})`" pointer-events="none" />
         <line
           v-for="tick in geometry.ticks"
           :key="`grid-${tick.value}`"
@@ -70,25 +70,29 @@
           x="30"
           :y="tick.y + 3"
           text-anchor="end"
-          class="fill-slate-500 text-[10px] dark:fill-slate-400"
+          class="fill-slate-500 text-[12px] dark:fill-slate-400"
         >{{ formatAxisValue(tick.value) }}</text>
 
         <path
           :d="geometry.allowedLine"
           fill="none"
-          stroke="#4c9aff"
+          stroke="#3f7a5d"
           stroke-linecap="round"
           stroke-linejoin="round"
-          stroke-width="2"
+          stroke-width="2.25"
+          pathLength="1"
+          class="chart-line dark:stroke-brand-300"
           :class="reducedMotion ? '' : 'transition-opacity duration-200'"
         />
         <path
           :d="geometry.blockedLine"
           fill="none"
-          stroke="#f43f5e"
+          stroke="#c0604f"
           stroke-linecap="round"
           stroke-linejoin="round"
-          stroke-width="2"
+          stroke-width="2.25"
+          pathLength="1"
+          class="chart-line dark:stroke-rose-300"
           :class="reducedMotion ? '' : 'transition-opacity duration-200'"
         />
 
@@ -126,7 +130,7 @@
             :cx="tooltipPoint.x"
             :cy="activePointY"
             r="4"
-            :class="activeSeries === 'blocked' ? 'fill-rose-500' : 'fill-blue-500'"
+            :class="activeSeries === 'blocked' ? 'fill-rose-500' : 'fill-brand-500'"
             class="stroke-white dark:stroke-slate-900"
             stroke-width="2"
           />
@@ -138,7 +142,7 @@
           :x="geometry.points[index]?.x"
           y="224"
           :text-anchor="index === 0 ? 'start' : index === activity.length - 1 ? 'end' : 'middle'"
-          class="fill-slate-500 text-[10px] dark:fill-slate-400"
+          class="fill-slate-500 text-[12px] dark:fill-slate-400"
         >{{ formatTick(activity[index]?.start ?? '') }}</text>
       </g>
 
@@ -156,8 +160,8 @@
           rx="8"
           class="fill-slate-900/95 dark:fill-slate-950"
         />
-        <text :x="tooltipX + 10" :y="tooltipY + 17" class="fill-white text-[10px] font-medium">{{ formatTick(tooltipPoint.start) }}</text>
-        <text :x="tooltipX + 10" :y="tooltipY + 32" class="fill-slate-200 text-[10px]">{{ formatTooltip(tooltipPoint) }}</text>
+        <text :x="tooltipX + 10" :y="tooltipY + 17" class="fill-white text-[12px] font-medium">{{ formatTick(tooltipPoint.start) }}</text>
+        <text :x="tooltipX + 10" :y="tooltipY + 32" class="fill-slate-200 text-[12px]">{{ formatTooltip(tooltipPoint) }}</text>
       </g>
     </svg>
 
@@ -233,7 +237,7 @@ const activePointY = computed(() => {
   if (!tooltipPoint.value) return 0
   return activeSeries.value === 'blocked' ? tooltipPoint.value.blockedY : tooltipPoint.value.allowedY
 })
-const tooltipWidth = computed(() => Math.min(300, chartWidth.value - 44))
+const tooltipWidth = computed(() => Math.min(360, chartWidth.value - 44))
 const tooltipX = computed(() => {
   if (!tooltipPoint.value) return 0
   return Math.min(chartWidth.value - tooltipWidth.value - 18, Math.max(22, tooltipPoint.value.x - tooltipWidth.value / 2))
@@ -284,9 +288,14 @@ function toggleTooltip(index: number) {
 </script>
 
 <style scoped>
+.chart-line { stroke-dasharray: 1; animation: chart-draw 1.4s cubic-bezier(.22, .8, .24, 1) both; }
+@keyframes chart-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.chart-area { animation: chart-area-in 1s cubic-bezier(.22, .8, .24, 1) both .15s; }
+@keyframes chart-area-in { from { opacity: 0; } to { opacity: 1; } }
+
 .dns-activity-hit:focus-visible {
   outline: none;
-  stroke: #2563eb;
+  stroke: var(--accent);
   stroke-width: 2;
 }
 

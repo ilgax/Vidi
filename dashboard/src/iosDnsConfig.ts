@@ -51,7 +51,7 @@ export const dnsCopy = (locale: string) => locale === 'tr' ? {
   experimental: 'Eski / deneysel seçenekler: sertifika bağlantısı, sunucu adresleri ve koşulsuz Connect. DNS v2, URL kimlik bilgisi ve giriş portalı denetimi kullanır.',
   captive: 'Giriş portalı uyumluluğu (URLStringProbe)',
   action: 'Eylem', android: 'Android', ios: 'iPad / iPhone',
-  title: 'iOS DNS yükü', platform: 'Cihaz türü', enroll: 'Cihaz kaydet', default: 'Varsayılan yapılandırma', custom: 'Özel', legacy: 'Eski token (Android / iOS)',
+  title: 'iOS DNS yükü', platform: 'Cihaz türü', enroll: 'Cihaz ekle', default: 'Varsayılan yapılandırma', custom: 'Özel', legacy: 'Eski token (Android / iOS)',
   customize: 'DNS yükünü özelleştir', reset: 'Varsayılana sıfırla', include: 'Dahil et', identity: 'Vidi kimliğini dahil et',
   scope: 'Yük kapsamı', protocol: 'DNS protokolü', preview: 'DNS plist önizlemesi',
   scopeHelp: 'System kapsamı tüm kayıt profiline uygulanır.',
@@ -65,7 +65,7 @@ export const dnsCopy = (locale: string) => locale === 'tr' ? {
 } : {
   experimental: 'Legacy / experimental: certificate linkage, server addresses, and catch-all Connect. DNS v2 uses URL credentials and a captive portal probe.',
   captive: 'Captive portal compatibility (URLStringProbe)',
-  action: 'Action', android: 'Android', ios: 'iPad / iPhone', title: 'iOS DNS payload', platform: 'Device type', enroll: 'Enroll Device', default: 'Default configuration', custom: 'Custom', legacy: 'Legacy token (Android / iOS)',
+  action: 'Action', android: 'Android', ios: 'iPad / iPhone', title: 'iOS DNS payload', platform: 'Device type', enroll: 'Add a device', default: 'Default configuration', custom: 'Custom', legacy: 'Legacy token (Android / iOS)',
   customize: 'Customize DNS payload', reset: 'Reset to default', include: 'Include', identity: 'Include Vidi identity',
   scope: 'Payload Scope', protocol: 'DNS Protocol', preview: 'DNS plist preview',
   scopeHelp: 'System scope applies to the entire enrollment profile.',

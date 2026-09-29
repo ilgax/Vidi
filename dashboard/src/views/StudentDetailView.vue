@@ -26,9 +26,9 @@
         <!-- Devices -->
         <section v-if="activeTab === 'devices'" class="space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <h2 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.devices.title') }}</h2>
+            <h2 class="section-title">{{ $t('student_detail.devices.title') }}</h2>
           </div>
-          <div v-if="!devices.some(device => device.enrollment_status === 'enrolled')" class="bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center space-y-3">
+          <div v-if="!devices.some(device => device.enrollment_status === 'enrolled')" class="bg-white dark:bg-slate-900 p-10 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm text-center space-y-3">
             <h3 class="font-semibold text-slate-900 dark:text-white">{{ $t('student_detail.devices.no_enrollment') }}</h3>
             <p class="text-sm text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.enrollment_help') }}</p>
             <button class="btn-primary" @click="showIssue = true">{{ $t('tokens.modal.issue.title') }}</button>
@@ -42,7 +42,7 @@
               <div class="flex flex-wrap gap-3 items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                 <RouterLink
                   :to="`/devices/${d.id}`"
-                  class="font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
+                  class="font-semibold text-brand-600 dark:text-brand-300 hover:text-brand-700 dark:hover:text-brand-200 transition-colors"
                 >
                   {{ deviceDisplayName(d) }}
                 </RouterLink>
@@ -71,10 +71,10 @@
         <!-- Schedules -->
         <section v-if="activeTab === 'policies'" class="space-y-3">
           <div class="flex items-center justify-between">
-            <h2 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.schedules.title') }}</h2>
-            <button @click="showAddSchedule = true" class="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors">{{ $t('student_detail.schedules.add') }}</button>
+            <h2 class="section-title">{{ $t('student_detail.schedules.title') }}</h2>
+            <button @click="showAddSchedule = true" class="text-xs font-medium text-brand-600 dark:text-brand-300 hover:text-brand-700 dark:hover:text-brand-200 transition-colors">{{ $t('student_detail.schedules.add') }}</button>
           </div>
-          <div v-if="schedules.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('student_detail.schedules.empty') }}</div>
+          <div v-if="schedules.length === 0" class="text-sm text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 p-10 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('student_detail.schedules.empty') }}</div>
           <div v-else class="space-y-3">
             <div
               v-for="s in schedules"
@@ -330,7 +330,7 @@ function blockRate(stats: DNSStats): string {
 }
 
 function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleString()
+  return new Date(iso).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})
 }
 
 function dnsStatusBadge(status: string): string {

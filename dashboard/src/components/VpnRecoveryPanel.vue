@@ -12,7 +12,7 @@
         <p class="mt-2 text-slate-500 dark:text-slate-400">{{ t('vpn_recovery.setup_help') }}</p>
       </details>
     </template>
-    <button type="button" :class="[prominent ? 'btn-primary' : 'btn-secondary', 'px-3 py-1.5 text-xs']" :disabled="busy || !canRequestVpnRestart(requests[0], now) || (!compact && (!health || health.capability_version < 2))" @click="restart">
+    <button type="button" :class="[prominent ? 'btn-primary' : 'btn-secondary', 'px-4 text-sm']" :disabled="busy || !canRequestVpnRestart(requests[0], now) || (!compact && (!health || health.capability_version < 2))" @click="restart">
       {{ t('vpn_recovery.restart') }}
     </button>
     <DeviceOperationStatus :device-id="deviceId" kind="vpn_recovery" />

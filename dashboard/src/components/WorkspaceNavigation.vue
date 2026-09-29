@@ -4,7 +4,6 @@
       <RouterLink to="/" class="brand-lockup" @click="emit('navigate')">
         <span class="brand-mark"><UiIcon name="eye" /></span>
         <span class="brand-name">Vidi</span>
-        <span class="brand-tag">{{ $t('console.console') }}</span>
       </RouterLink>
       <button v-if="mobile" class="sidebar-icon-button" :aria-label="$t('app.close_navigation')" @click="emit('navigate')"><UiIcon name="close" /></button>
     </div>

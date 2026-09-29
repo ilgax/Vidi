@@ -10,7 +10,7 @@
     <button
       v-if="degraded"
       type="button"
-      :class="[prominent ? 'btn-primary' : 'btn-secondary', 'px-3 py-1.5 text-xs']"
+      :class="[prominent ? 'btn-primary' : 'btn-secondary', 'px-4 text-sm']"
       :disabled="busy || !canRequestDnsRetry(requests[0], now)"
       @click="retry"
     >

@@ -76,7 +76,7 @@ const hoveredKey = ref<string | null>(null), focusedKey = ref<string | null>(nul
 const highlightedKey = computed(() => [hoveredKey.value, focusedKey.value, ...props.selectedKeys]
   .find(key => props.slices.some(slice => slice.key === key)))
 const highlightedSlice = computed(() => props.slices.find(slice => slice.key === highlightedKey.value))
-const colors = ['#3b8f72', '#759dcc', '#c5a263', '#9a83ba', '#ba7772', '#639a9d', '#8b9e68']
+const colors = ['#3f7a5d', '#5b7c99', '#d9a441', '#8a6a9a', '#c47a6a', '#5f9a93', '#9aa35a']
 function sliceColor(index: number): string { return colors[index % colors.length]! }
 function percentageLabel(slice: PieSlice): string { return `${Math.round(slice.percentage * 100)}%` }
 </script>

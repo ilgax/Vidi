@@ -8,35 +8,35 @@
     <div v-if="loading" class="space-y-3">
       <div v-for="i in 6" :key="i" class="skeleton h-12 w-full rounded-md shadow-sm"></div>
     </div>
-    <div v-else-if="teachers.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('teachers.empty') }}</div>
+    <div v-else-if="teachers.length === 0" class="text-sm text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 p-10 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('teachers.empty') }}</div>
 
     <template v-else>
-      <div class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
+      <div class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm">
         <table class="w-full text-sm text-left">
           <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
             <tr>
-              <th class="px-5 py-3">{{ $t('teachers.columns.name') }}</th>
-              <th class="px-5 py-3 w-28">{{ $t('teachers.columns.students') }}</th>
-              <th class="px-5 py-3 w-32">{{ $t('teachers.columns.status') }}</th>
-              <th class="px-5 py-3 w-40">{{ $t('teachers.columns.since') }}</th>
-              <th class="px-5 py-3 text-right">{{ $t('teachers.columns.actions') }}</th>
+              <th class="px-6 py-4">{{ $t('teachers.columns.name') }}</th>
+              <th class="px-6 py-4 w-28">{{ $t('teachers.columns.students') }}</th>
+              <th class="px-6 py-4 w-32">{{ $t('teachers.columns.status') }}</th>
+              <th class="px-6 py-4 w-40">{{ $t('teachers.columns.since') }}</th>
+              <th class="px-6 py-4 text-right">{{ $t('teachers.columns.actions') }}</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
             <tr v-for="t in paged" :key="t.id"
-                class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                class=" hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
                 :class="!t.is_active ? 'opacity-60 grayscale-[30%]' : ''">
-              <td class="px-5 py-3 font-medium text-slate-900 dark:text-slate-100">{{ displayName(t) }}</td>
-              <td class="px-5 py-3 font-medium text-slate-600 dark:text-slate-400"><RouterLink :to="{ path: '/students', query: { teacher: t.id } }" class="text-action" :aria-label="$t('teachers.columns.students') + ': ' + displayName(t)">{{ t.student_count }}</RouterLink></td>
-              <td class="px-5 py-3">
+              <td class="px-6 py-4 font-medium text-slate-900 dark:text-slate-100">{{ displayName(t) }}</td>
+              <td class="px-6 py-4 font-medium text-slate-600 dark:text-slate-400"><RouterLink :to="{ path: '/students', query: { teacher: t.id } }" class="text-action" :aria-label="$t('teachers.columns.students') + ': ' + displayName(t)">{{ t.student_count }}</RouterLink></td>
+              <td class="px-6 py-4">
                 <span :class="t.is_active ? 'badge-green' : 'badge-gray'">
                   {{ t.is_active ? $t('teachers.status.active') : $t('teachers.status.disabled') }}
                 </span>
               </td>
-              <td class="px-5 py-3 text-xs font-medium text-slate-500 dark:text-slate-400">{{ fmtDate(t.created_at) }}</td>
-              <td class="px-5 py-3 text-right space-x-4">
-                <button v-if="t.is_active && canImpersonate" @click="impersonate(t)" class="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 transition-colors">{{ $t('teachers.impersonate') }}</button>
-                <button @click="openActivity(t)" class="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 transition-colors">{{ $t('btn.activity') }}</button>
+              <td class="px-6 py-4 text-xs font-medium text-slate-500 dark:text-slate-400">{{ fmtDate(t.created_at) }}</td>
+              <td class="px-6 py-4 text-right space-x-4">
+                <button v-if="t.is_active && canImpersonate" @click="impersonate(t)" class="text-xs font-medium text-brand-600 hover:text-brand-800 dark:text-blue-400 dark:hover:text-brand-200 transition-colors">{{ $t('teachers.impersonate') }}</button>
+                <button @click="openActivity(t)" class="text-xs font-medium text-brand-600 hover:text-brand-800 dark:text-blue-400 dark:hover:text-brand-200 transition-colors">{{ $t('btn.activity') }}</button>
                 <button @click="openEdit(t)" class="text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-colors">{{ $t('btn.edit') }}</button>
                 <OverflowMenu :label="$t('refinement.actions_for', { name: displayName(t) })" :items="[{ id: 'toggle', label: t.is_active ? $t('btn.disable') : $t('btn.enable'), disabled: !!purgingTeacherId }, ...(!t.is_active ? [{ id: 'delete', label: purgingTeacherId === t.id ? $t('teachers.purge.deleting') : $t('teachers.purge.button'), destructive: true, disabled: !!purgingTeacherId }] : [])]" @select="action => action === 'toggle' ? toggleActive(t) : deleteTeacher(t)" />
               </td>
@@ -46,11 +46,11 @@
       </div>
 
       <!-- Pagination -->
-      <div v-if="teachers.length > PAGE_SIZE" class="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400 px-1 pt-2">
+      <div v-if="teachers.length > PAGE_SIZE" class="flex items-center justify-between text-sm text-slate-500 dark:text-slate-400 px-1 pt-2">
         <span>{{ $t('teachers.pagination', { start: page * PAGE_SIZE + 1, end: Math.min((page + 1) * PAGE_SIZE, teachers.length), total: teachers.length }) }}</span>
         <div class="flex gap-2">
-          <button @click="page--" :disabled="page === 0" class="px-3 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-sm hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:pointer-events-none text-slate-700 dark:text-slate-300">{{ $t('btn.previous') }}</button>
-          <button @click="page++" :disabled="(page + 1) * PAGE_SIZE >= teachers.length" class="px-3 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-sm hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:pointer-events-none text-slate-700 dark:text-slate-300">{{ $t('btn.next') }}</button>
+          <button @click="page--" :disabled="page === 0" class="btn-secondary">{{ $t('btn.previous') }}</button>
+          <button @click="page++" :disabled="(page + 1) * PAGE_SIZE >= teachers.length" class="btn-secondary">{{ $t('btn.next') }}</button>
         </div>
       </div>
     </template>
@@ -119,7 +119,7 @@
         <div v-if="activityLoading" class="space-y-3">
           <div v-for="i in 3" :key="i" class="skeleton h-8 w-full rounded-md shadow-sm"></div>
         </div>
-        <div v-else-if="activity.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic text-center py-4 bg-slate-50 dark:bg-slate-800/50 rounded border border-slate-100 dark:border-slate-800">{{ $t('teachers.activity.empty') }}</div>
+        <div v-else-if="activity.length === 0" class="text-sm text-slate-500 dark:text-slate-400 text-center py-4 bg-slate-50 dark:bg-slate-800/50 rounded border border-slate-100 dark:border-slate-800">{{ $t('teachers.activity.empty') }}</div>
         <div v-else class="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/50 pr-2">
           <div v-for="(item, i) in activity" :key="i" class="py-3 flex items-start gap-3">
             <span :class="typeDot(item.type)" class="mt-1.5 shrink-0 w-2 h-2 rounded-full ring-2 ring-white dark:ring-slate-900"></span>

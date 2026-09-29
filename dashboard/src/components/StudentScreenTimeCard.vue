@@ -2,8 +2,7 @@
   <div class="card min-w-0" :aria-busy="loading" @keydown.esc="clearSelection">
     <div class="mb-4 flex items-start justify-between gap-3">
       <div>
-        <h3 class="text-sm font-semibold text-slate-900 dark:text-white">{{ t('home.screen_time.title') }}</h3>
-        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ t('home.screen_time.description') }}</p>
+        <h3 class="screen-time-title">{{ t('home.screen_time.title') }}</h3>
         <span v-if="usageRefreshing" class="text-xs text-slate-500" role="status">{{ t('device_detail.screen_time.refreshing') }}</span>
         <span v-if="collectionWarningKey" class="collection-warning mt-1 block text-xs font-medium text-amber-700 dark:text-amber-300" role="status">{{ t(collectionWarningKey) }}</span>
         <span v-if="periodWarning" class="period-warning mt-1 block text-xs font-medium text-amber-700 dark:text-amber-300" role="status">{{ periodWarning }}</span>
@@ -47,11 +46,11 @@
     <p v-else class="empty-state" role="status">{{ t(emptyKey) }}</p>
     <div v-if="selectedCategory" class="screen-time-selection">
       <span role="status">{{ t('home.screen_time.selected', {category: t(`home.screen_time.categories.${selectedCategory.id}`), duration: duration(selectedCategory.averageMs), percent: percent(selectedCategory.share)}) }}</span>
-      <button type="button" class="text-xs font-semibold underline underline-offset-2" @click="clearSelection">{{ t('home.screen_time.clear_selection') }}</button>
+      <button type="button" class="text-action" @click="clearSelection">{{ t('home.screen_time.clear_selection') }}</button>
     </div>
     <div class="screen-time-footer">
       <p>{{ t('home.screen_time.coverage', {count: reportingStudents, total: totalStudents}) }}<span v-if="failed && reportingStudents"> {{ t('home.screen_time.partial_error') }}</span></p>
-      <button type="button" class="text-xs font-semibold underline underline-offset-2" :disabled="loading" @click="refresh">{{ t('home.screen_time.reload') }}</button>
+      <button type="button" class="text-action" :disabled="loading" @click="refresh">{{ t('home.screen_time.reload') }}</button>
     </div>
   </div>
 </template>
@@ -486,30 +485,32 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.today-badge { border: 1px solid var(--line); border-radius: 7px; padding: 6px 12px; font-size: 12px; color: var(--muted); }
-.screen-time-content { display: flex; align-items: center; justify-content: space-between; gap: 28px; min-height: 224px; }
-.screen-time-ring { position: relative; width: 220px; flex: 0 0 220px; }
+.screen-time-title { font-family: var(--font-display); font-size: 21px; font-weight: 480; letter-spacing: -.015em; color: var(--ink); }
+.today-badge { border-radius: 999px; padding: 4px 14px; font-size: 14px; color: var(--muted); background: var(--surface-subtle); white-space: nowrap; }
+.screen-time-content { display: flex; align-items: center; justify-content: space-between; gap: 32px; min-height: 224px; }
+.screen-time-ring { position: relative; width: 210px; flex: 0 0 210px; animation: ring-in .9s cubic-bezier(.22, .8, .24, 1) both .1s; }
 .screen-time-ring svg { width: 100%; display: block; overflow: visible; }
-.screen-time-segment { cursor: pointer; transition: transform 220ms cubic-bezier(.2,.8,.2,1), opacity 180ms; }
+@keyframes ring-in { from { opacity: 0; transform: rotate(-40deg) scale(.9); } to { opacity: 1; transform: none; } }
+.screen-time-segment { cursor: pointer; transition: transform 300ms cubic-bezier(.22,.8,.24,1), opacity 250ms; }
 .screen-time-segment.is-highlighted { transform: translate(var(--offset-x), var(--offset-y)); }
-.screen-time-segment.is-muted { opacity: .4; }
+.screen-time-segment.is-muted { opacity: .35; }
 .screen-time-segment:focus-visible { outline: none; stroke: var(--ink); stroke-width: 2; }
-.ring-label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; pointer-events: none; color: var(--muted); font-size: 12px; }
-.ring-label strong { font-size: 25px; color: var(--ink); font-weight: 650; letter-spacing: -1px; margin-bottom: 4px; }
-.screen-time-legend { flex: 1; min-width: 0; display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
-.category-button { width: 100%; display: grid; grid-template-columns: 12px minmax(0, 1fr) 38px 62px; align-items: center; gap: 12px; text-align: left; padding: 8px; border-radius: 6px; transition: background 180ms; }
+.ring-label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; pointer-events: none; color: var(--muted); font-size: 14px; }
+.ring-label strong { font-family: var(--font-display); font-size: 32px; color: var(--ink); font-weight: 450; letter-spacing: -.02em; margin-bottom: 2px; }
+.screen-time-legend { flex: 1; min-width: 0; display: grid; gap: 2px; font-size: 15px; color: var(--ink-soft); }
+.category-button { width: 100%; display: grid; grid-template-columns: 12px minmax(0, 1fr) 44px 66px; align-items: center; gap: 12px; text-align: left; padding: 8px 10px; border-radius: 10px; transition: background 200ms; }
 .category-button.is-highlighted { background: var(--surface-subtle); color: var(--ink); }
-.category-button.is-selected { box-shadow: inset 2px 0 var(--accent); }
-.category-button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.category-button:disabled { cursor: default; }
-.screen-time-selection { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 12px; min-height: 18px; color: var(--muted); font-size: 11px; }
+.category-button.is-selected { box-shadow: inset 3px 0 var(--accent); }
+.category-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.category-button:disabled { cursor: default; opacity: .55; }
+.screen-time-selection { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 12px; min-height: 18px; color: var(--muted); font-size: 14px; }
 .screen-time-selection button { flex-shrink: 0; }
 .category-dot { width: 12px; height: 12px; border-radius: 50%; }
-.screen-time-legend strong { color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; }
-.category-duration { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.screen-time-footer { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-top: 14px; font-size: 11px; color: var(--muted); }
+.screen-time-legend strong { color: var(--ink); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.category-duration { text-align: right; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.screen-time-footer { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-top: 14px; font-size: 14px; color: var(--muted); }
 .screen-time-footer button { flex-shrink: 0; }
-.empty-state { display: grid; place-items: center; min-height: 224px; text-align: center; color: var(--muted); font-size: 12px; }
+.empty-state { display: grid; place-items: center; min-height: 224px; text-align: center; color: var(--muted); font-size: 15px; }
 @media (max-width: 1250px) and (min-width: 1024px), (max-width: 600px) { .screen-time-content { flex-direction: column; gap: 16px; } .screen-time-legend { width: 100%; } }
-@media (prefers-reduced-motion: reduce) { .screen-time-segment, .category-button { transition: none; } .screen-time-segment.is-highlighted { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .screen-time-segment, .category-button { transition: none; } .screen-time-segment.is-highlighted { transform: none; } .screen-time-ring { animation: none; } }
 </style>

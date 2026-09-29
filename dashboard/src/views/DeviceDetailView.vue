@@ -57,7 +57,7 @@
           <div class="grid gap-4 xl:grid-cols-2">
             <section class="card">
               <h2 class="compact-heading">{{ t('device_ia.device') }}</h2>
-              <dl class="mt-3 grid grid-cols-2 gap-4 text-sm sm:grid-cols-3">
+              <dl class="mt-5 grid grid-cols-2 gap-5 text-base sm:grid-cols-3">
                 <div>
                   <dt class="compact-label">
                     {{ t('device_detail.info.platform') }}
@@ -76,7 +76,7 @@
                     }}
                   </dd>
                 </div>
-                <div>
+                <div v-if="device.ios?.os_version || device.os_version">
                   <dt class="compact-label">
                     {{ t('device_detail.info.os_version') }}
                   </dt>

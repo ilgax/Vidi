@@ -50,8 +50,8 @@
         <span v-if="props.summary?.events.length" class="text-xs text-slate-500 dark:text-slate-400">{{ $t('user_switch.event_count', { count: props.summary?.events.length ?? 0 }) }}</span>
       </div>
 
-      <p v-if="props.loading" class="text-sm italic text-slate-500 dark:text-slate-400">{{ $t('user_switch.loading') }}</p>
-      <p v-else-if="!props.summary?.events.length" class="text-sm italic text-slate-500 dark:text-slate-400">{{ $t('user_switch.empty') }}</p>
+      <p v-if="props.loading" class="text-sm text-slate-500 dark:text-slate-400">{{ $t('user_switch.loading') }}</p>
+      <p v-else-if="!props.summary?.events.length" class="text-sm text-slate-500 dark:text-slate-400">{{ $t('user_switch.empty') }}</p>
       <div v-else class="overflow-x-auto rounded-md border border-slate-200 dark:border-slate-800">
         <table class="w-full min-w-[42rem] text-left text-xs">
           <thead class="border-b border-slate-200 bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">

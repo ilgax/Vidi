@@ -31,15 +31,15 @@
     "student_details": "Student details",
     "workspace_at_a_glance": "WORKSPACE AT A GLANCE",
     "overview_description": "A clear view of your devices, network, and what needs attention.",
-    "manage_students": "Manage students",
-    "enroll_device": "Enroll a device",
-    "student_directory": "View student directory",
-    "across_workspace": "Across your workspace",
-    "open_attention": "Open the attention queue",
-    "dns_queries": "DNS queries",
+    "manage_students": "Students",
+    "enroll_device": "Add a device",
+    "student_directory": "See all students",
+    "across_workspace": "Phones and tablets",
+    "open_attention": "See what needs you",
+    "dns_queries": "Web requests",
     "priority_queue": "PRIORITY QUEUE",
     "all_caught_up": "All caught up",
-    "review_alerts": "Review alerts",
+    "review_alerts": "See all alerts",
     "people_and_devices": "PEOPLE & DEVICES",
     "students_description": "Manage your students, organize groups, and explore their devices.",
     "monitor_and_respond": "MONITOR & RESPOND",
@@ -52,14 +52,22 @@
     "connect_devices": "CONNECT DEVICES",
     "enrollment_description": "Issue secure enrollment codes and bring devices into your workspace.",
     "network_and_access": "NETWORK & ACCESS",
-    "controls_description": "Shape access with category policies, domain rules, and app controls."
+    "controls_description": "Shape access with category policies, domain rules, and app controls.",
+    "greeting_morning": "Good morning",
+    "greeting_afternoon": "Good afternoon",
+    "greeting_evening": "Good evening",
+    "greeting_morning_named": "Good morning, {name}",
+    "greeting_afternoon_named": "Good afternoon, {name}",
+    "greeting_evening_named": "Good evening, {name}",
+    "status_calm": "Everything is running smoothly.",
+    "status_attention": "{count} thing needs your attention | {count} things need your attention"
   },
   "nav": {
     "home": "Home",
     "alerts": "Alerts",
     "students": "Students",
-    "blocks": "Blocks",
-    "tokens": "Enrollment",
+    "blocks": "Block rules",
+    "tokens": "Add devices",
     "teachers": "Teachers",
     "metrics": "Metrics",
     "android_updates": "Android Updates"
@@ -245,7 +253,7 @@
       "category_tooltip": "{category}: {duration} per student ({percent})",
       "title": "Screen time",
       "description": "Average daily screen time per student.",
-      "average": "avg per student",
+      "average": "per student",
       "today": "today",
       "chart_label": "Average screen time per student: {duration}",
       "loading": "Loading screen time…",
@@ -274,20 +282,20 @@
     },
     "analytics": {
       "incomplete": "DNS totals are incomplete. Refreshing the snapshot…",
-      "title": "DNS activity",
+      "title": "Internet activity",
       "description": "Allowed and blocked DNS queries.",
       "range_today": "Today",
       "range_7d": "7 Days",
       "range_30d": "30 Days",
       "range_label": "Range",
-      "queries": "queries",
+      "queries": "requests",
       "allowed": "Allowed",
       "blocked": "Blocked",
       "all": "All",
       "breakdown": "Block breakdown",
       "breakdown_description": "Every blocked query is counted once by its primary category, manual rule, or other metadata.",
       "breakdown_chart_label": "Blocked DNS queries by category",
-      "top_domains": "Top domains",
+      "top_domains": "Most visited sites",
       "top_domains_description": "Most queried domains and their share of all queries.",
       "manual": "Manual rule",
       "other": "Other",
@@ -300,26 +308,27 @@
       "all_apps": "All apps",
       "percent": "Percent",
       "rank": "Rank",
-      "percent_total": "% of total"
+      "percent_total": "% of total",
+      "visits": "Visits"
     },
     "alerts": {
       "title": "Recent Alerts",
       "view_all": "View all →"
     },
     "live": {
-      "title": "Live DNS Stream",
+      "title": "Live browsing",
       "streaming": "Streaming",
       "paused": "Paused",
       "btn_resume": "Resume",
       "btn_pause": "Pause",
       "btn_clear": "Clear",
       "time": "Time",
-      "domain": "Domain",
+      "domain": "Website",
       "student": "Student",
       "status": "Status",
       "blocked": "Blocked",
       "allowed": "Allowed",
-      "waiting": "Waiting for DNS queries…",
+      "waiting": "Waiting for new activity…",
       "no_matches": "No matches for this filter.",
       "showing": "Showing {start} to {end} of {total}"
     },
@@ -472,12 +481,12 @@
       "allow": "Allow"
     },
     "categories": {
-      "scope": "Policy scope",
+      "scope": "Apply to",
       "global": "All students (global)",
       "global_setting": "Teacher-wide setting",
       "global_value": "Global",
       "developer_override": "Developer override: {mode}. Takes priority over teacher settings.",
-      "help": "Categories are DNS-based and apply only while Vidi DNS protection is active. Every category defaults off.",
+      "help": "Switch a category on to block those sites on students’ devices.",
       "dataset": "Dataset {version} · revision {revision}",
       "domains": "domains",
       "err_load": "Failed to load category policies.",
@@ -614,8 +623,8 @@
       "unenroll": "Unenroll"
     },
     "schedules": {
-      "title": "Monitoring Schedules",
-      "add": "+ Add Schedule",
+      "title": "Monitoring schedule",
+      "add": "Add schedule",
       "empty": "No schedules set. Monitoring is always active.",
       "delete": "Delete schedule",
       "modal": {
@@ -1033,7 +1042,7 @@
   "tokens": {
     "detail": {
       "title": "Enrollment Token",
-      "view": "QR / link",
+      "view": "Show QR code",
       "breadcrumbs": "Breadcrumbs",
       "success": "Device enrolled successfully",
       "success_help": "This token was used to enroll the device.",
@@ -1057,8 +1066,8 @@
       "paused": "Automatic checks have paused. Refresh to check enrollment and resume updates.",
       "refresh": "Refresh status"
     },
-    "title": "Enrollment",
-    "issue_btn": "Enroll a device",
+    "title": "Add devices",
+    "issue_btn": "Add a device",
     "filter_all": "All Statuses",
     "status": {
       "active": "Active",
@@ -1069,7 +1078,7 @@
     "empty": "No tokens match the current filters.",
     "columns": {
       "student": "Student",
-      "code": "Token Code",
+      "code": "Code",
       "status": "Status",
       "expires": "Expires",
       "actions": "Actions"
@@ -1079,10 +1088,10 @@
       "issue": {
         "title": "Issue Enrollment Token",
         "student": "Student",
-        "select_student": "— select student —",
-        "expires_in": "Expires In (Minutes)",
+        "select_student": "Choose a student",
+        "expires_in": "Code valid for (minutes)",
         "btn_issuing": "Issuing…",
-        "btn_issue": "Issue Token"
+        "btn_issue": "Create code"
       }
     },
     "script": {

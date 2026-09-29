@@ -6,7 +6,7 @@
         <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">{{ copy.subtitle }}</p>
       </div>
       <button
-        class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+        class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
         :disabled="requesting || status?.running || !!status?.queued_requests || !canRequest"
         @click="requestBackup"
       >
@@ -65,7 +65,7 @@
       <div class="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div class="flex items-center justify-between gap-4">
           <h2 class="font-semibold text-slate-900 dark:text-slate-100">{{ copy.latestState }}</h2>
-          <button class="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400" @click="loadStatus">{{ copy.refresh }}</button>
+          <button class="text-sm font-medium text-brand-600 hover:text-brand-700 dark:text-blue-400" @click="loadStatus">{{ copy.refresh }}</button>
         </div>
         <dl class="mt-4 grid gap-4 sm:grid-cols-2">
           <div>
