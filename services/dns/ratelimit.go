@@ -52,8 +52,8 @@ func (l *tokenBucketLimiter) allow(key string) bool {
 		if b.tokens > l.burst {
 			b.tokens = l.burst
 		}
-		b.last = now
 	}
+	// Every request counts as activity for idle eviction.
 	b.last = now
 
 	if b.tokens < 1 {

@@ -556,10 +556,16 @@ func forwardUpstream(msg *dns.Msg) (*dns.Msg, error) {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("upstream returned HTTP %d", resp.StatusCode)
+	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamDNSMessageSize+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(body) > maxUpstreamDNSMessageSize {
+		return nil, errors.New("upstream dns message too large")
 	}
 
 	reply := new(dns.Msg)
@@ -987,6 +993,10 @@ func safeAndroidPackageName(value string) bool {
 // ── DoH handler ───────────────────────────────────────────────────────────────
 
 const maxDNSMessageSize = 4096
+
+// maxUpstreamDNSMessageSize is the DNS wire-format ceiling; DoH replies are not
+// bound by the 4096-byte client query limit.
+const maxUpstreamDNSMessageSize = 65535
 
 func nxdomain(query *dns.Msg) []byte {
 	reply := new(dns.Msg)

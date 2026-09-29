@@ -286,6 +286,7 @@ func HandleTeacherUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	limitBody(w, r, 4096)
 	var body deviceUpdateRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -426,6 +427,7 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	limitBody(w, r, policyBodyLimit)
 	var body deviceLockRequest
 	decoder := json.NewDecoder(r.Body)
 	if err := decoder.Decode(&body); err != nil && !errors.Is(err, io.EOF) {

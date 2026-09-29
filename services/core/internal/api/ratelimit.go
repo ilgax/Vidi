@@ -73,7 +73,6 @@ func (l *rateLimiter) Allow(key string) bool {
 		if b.tokens > l.burst {
 			b.tokens = l.burst
 		}
-		b.lastRefill = now
 	}
 	// Treat every request as activity for idle eviction, including requests
 	// that arrive before a refill interval has elapsed.
