@@ -13,7 +13,6 @@ import (
 	"core/internal/db"
 	"core/internal/fcm"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -246,9 +245,8 @@ func HandleTeacherListDevices(w http.ResponseWriter, r *http.Request) {
 
 func HandleTeacherGetDevice(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
-	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
 		return
 	}
 
@@ -280,9 +278,8 @@ type deviceUpdateRequest struct {
 
 func HandleTeacherUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
-	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
 		return
 	}
 
@@ -338,9 +335,8 @@ func HandleTeacherUpdateDevice(w http.ResponseWriter, r *http.Request) {
 
 func HandleTeacherDeleteDevice(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
-	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
 		return
 	}
 
@@ -380,9 +376,8 @@ func HandleTeacherDeleteDevice(w http.ResponseWriter, r *http.Request) {
 
 func HandleTeacherPurgeDevice(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
-	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
 		return
 	}
 	if t.Role != "dev" {
@@ -390,7 +385,7 @@ func HandleTeacherPurgeDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = purgeRemovedDevice(r.Context(), deviceID)
+	err := purgeRemovedDevice(r.Context(), deviceID)
 	switch {
 	case errors.Is(err, errDevicePurgeNotFound):
 		http.Error(w, "device not found", http.StatusNotFound)
@@ -421,9 +416,8 @@ type deviceLockRequest struct {
 
 func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
-	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
 		return
 	}
 
@@ -567,9 +561,8 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 
 func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
-	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
 		return
 	}
 

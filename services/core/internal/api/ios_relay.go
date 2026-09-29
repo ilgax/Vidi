@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
@@ -317,9 +316,8 @@ func relayDeviceAccess(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool)
 		http.Error(w, "dev role required", http.StatusForbidden)
 		return uuid.Nil, false
 	}
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	id, ok := deviceIDParam(w, r)
+	if !ok {
 		return uuid.Nil, false
 	}
 	owned, err := deviceOwned(r.Context(), dbForContext(r.Context()), id, teacherFromCtx(r.Context()))

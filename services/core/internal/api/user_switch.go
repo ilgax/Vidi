@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -426,9 +425,8 @@ type userSwitchHistoryEvent struct {
 
 func HandleTeacherGetUserSwitches(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
-	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
 		return
 	}
 	limit := 20
