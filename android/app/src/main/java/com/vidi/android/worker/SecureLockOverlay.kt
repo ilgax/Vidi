@@ -1,7 +1,6 @@
 package com.vidi.android.worker
 
 import android.content.Context
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +15,7 @@ import coil.ImageLoader
 import coil.request.Disposable
 import coil.request.ImageRequest
 import com.vidi.android.R
+import com.vidi.android.ui.theme.NativePalette
 import com.vidi.android.data.local.StoredLockState
 
 /** A single opaque, touch-consuming window; never an Activity or another service. */
@@ -70,8 +70,9 @@ internal class SecureLockOverlay(
         val view = LinearLayout(windowContext).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(32, 32, 32, 32)
-            setBackgroundColor(Color.rgb(255, 228, 230))
+            val pad = (28 * windowContext.resources.displayMetrics.density).toInt()
+            setPadding(pad, pad, pad, pad)
+            setBackgroundColor(NativePalette(windowContext).canvas)
             isClickable = true
             isFocusable = true
             setOnTouchListener { _, _ -> true }
@@ -118,14 +119,26 @@ internal class SecureLockOverlay(
         }
         val size = (250 * context.resources.displayMetrics.density).toInt()
         view.addView(image, LinearLayout.LayoutParams(size, size))
-        for (text in listOfNotNull(context.getString(R.string.focus_mode_active), state.message,
-            context.getString(R.string.locked_indefinitely), context.getString(R.string.focus_instructions))) {
+        val palette = NativePalette(view.context)
+        val density = view.context.resources.displayMetrics.density
+        listOfNotNull(
+            context.getString(R.string.focus_mode_active) to true,
+            state.message?.let { it to false },
+            context.getString(R.string.locked_indefinitely) to false,
+            context.getString(R.string.focus_instructions) to false,
+        ).forEachIndexed { index, (text, title) ->
             view.addView(TextView(view.context).apply {
                 this.text = text
-                textSize = 22f
                 gravity = Gravity.CENTER
-                setTextColor(Color.rgb(60, 20, 30))
-                setPadding(0, 24, 0, 0)
+                if (title) {
+                    textSize = 34f
+                    typeface = palette.serif
+                    setTextColor(palette.ink)
+                } else {
+                    textSize = 17f
+                    setTextColor(if (index == 1 && state.message != null) palette.ink else palette.muted)
+                }
+                setPadding(0, ((if (title) 28 else 12) * density).toInt(), 0, 0)
             })
         }
         // Image availability never gates attachment or enforcement.

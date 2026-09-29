@@ -18,13 +18,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -34,6 +35,10 @@ import coil.compose.AsyncImage
 import com.vidi.android.R
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.data.local.StoredLockState
+import com.vidi.android.ui.theme.LocalVidiPalette
+import com.vidi.android.ui.theme.StatusDot
+import com.vidi.android.ui.theme.VidiMark
+import com.vidi.android.ui.theme.VidiTheme
 import com.vidi.android.worker.LockNotification
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -107,104 +112,8 @@ class LockActivity : ComponentActivity() {
 
         setContent {
             val lockState by renderedLockState.collectAsState()
-            MaterialTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.errorContainer
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(32.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        if (!lockState.imageUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = lockState.imageUrl,
-                                contentDescription = stringResource(R.string.content_desc_lock_image),
-                                placeholder = painterResource(id = R.drawable.focus_image),
-                                error = painterResource(id = R.drawable.focus_image),
-                                modifier = Modifier
-                                    .size(250.dp)
-                                    .padding(bottom = 16.dp),
-                                contentScale = ContentScale.Fit
-                            )
-                        } else {
-                            Image(
-                                painter = painterResource(id = R.drawable.focus_image),
-                                contentDescription = stringResource(R.string.content_desc_focus),
-                                modifier = Modifier
-                                    .size(250.dp)
-                                    .padding(bottom = 16.dp),
-                                contentScale = ContentScale.Fit
-                            )
-                        }
-                        
-                        Spacer(modifier = Modifier.height(32.dp))
-                        
-                        Text(
-                            text = stringResource(R.string.focus_mode_active),
-                            style = MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.Black,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                        
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        val message = lockState.message
-                        if (!message.isNullOrBlank()) {
-                            Text(
-                                text = message,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Medium,
-                                textAlign = TextAlign.Center,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(bottom = 16.dp)
-                            )
-                        }
-                        
-                        val timeMessage = if (
-                            lockState.lockedUntil != null &&
-                            lockState.lockedUntil != "none" &&
-                            lockState.lockedUntil != "indefinite"
-                        ) {
-                            var formattedDate: String? = null
-                            try {
-                                val dt = ZonedDateTime.parse(lockState.lockedUntil)
-                                val formatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
-                                formattedDate = dt.format(formatter)
-                            } catch (e: Exception) {
-                                // Fallback handled below
-                            }
-                            
-                            if (formattedDate != null) {
-                                stringResource(R.string.scheduled_until, formattedDate)
-                            } else {
-                                stringResource(R.string.scheduled_lock_active)
-                            }
-                        } else {
-                            stringResource(R.string.locked_indefinitely)
-                        }
-                        
-                        Text(
-                            text = timeMessage,
-                            style = MaterialTheme.typography.bodyLarge,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 24.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        
-                        Spacer(modifier = Modifier.weight(1f))
-                        
-                        Text(
-                            text = stringResource(R.string.focus_instructions),
-                            style = MaterialTheme.typography.bodyMedium,
-                            textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        )
-                    }
-                }
+            VidiTheme {
+                LockScreenContent(lockState)
             }
         }
 
@@ -254,5 +163,108 @@ class LockActivity : ComponentActivity() {
         expiryJob?.cancel()
         super.onDestroy()
         unregisterReceiver(unlockReceiver)
+    }
+}
+
+@Composable
+internal fun LockScreenContent(lockState: StoredLockState) {
+    val palette = LocalVidiPalette.current
+    val timeMessage = if (
+        lockState.lockedUntil != null &&
+        lockState.lockedUntil != "none" &&
+        lockState.lockedUntil != "indefinite"
+    ) {
+        val formattedDate = try {
+            ZonedDateTime.parse(lockState.lockedUntil)
+                .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT))
+        } catch (e: Exception) {
+            null
+        }
+        if (formattedDate != null) {
+            stringResource(R.string.scheduled_until, formattedDate)
+        } else {
+            stringResource(R.string.scheduled_lock_active)
+        }
+    } else {
+        stringResource(R.string.locked_indefinitely)
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = palette.canvas) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 28.dp, vertical = 36.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            VidiMark(size = 40.dp)
+            Spacer(modifier = Modifier.weight(0.6f))
+
+            val imageModifier = Modifier
+                .fillMaxWidth(0.62f)
+                .aspectRatio(0.683f)
+                .shadow(20.dp, RoundedCornerShape(26.dp), clip = false)
+                .clip(RoundedCornerShape(26.dp))
+            if (!lockState.imageUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = lockState.imageUrl,
+                    contentDescription = stringResource(R.string.content_desc_lock_image),
+                    placeholder = painterResource(id = R.drawable.focus_image),
+                    error = painterResource(id = R.drawable.focus_image),
+                    modifier = imageModifier,
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Image(
+                    painter = painterResource(id = R.drawable.focus_image),
+                    contentDescription = stringResource(R.string.content_desc_focus),
+                    modifier = imageModifier,
+                    contentScale = ContentScale.Crop,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(32.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(color = palette.accent, pulse = true, size = 10.dp)
+                Text(
+                    text = timeMessage,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.muted,
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.focus_mode_active),
+                style = MaterialTheme.typography.displayMedium,
+                textAlign = TextAlign.Center,
+            )
+
+            val message = lockState.message
+            if (!message.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyLarge,
+                    textAlign = TextAlign.Center,
+                    color = palette.ink,
+                )
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = palette.muted,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.focus_instructions),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.muted,
+                )
+            }
+        }
     }
 }

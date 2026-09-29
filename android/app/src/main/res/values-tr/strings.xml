@@ -1,10 +1,8 @@
 <resources>
-    <string name="vpn_always_on_title">Her zaman açık VPN</string>
-    <string name="vpn_always_on_enabled">Her zaman açık VPN etkin.</string>
-    <string name="vpn_always_on_disabled">Güvenilir izleme için Her zaman açık VPN seçeneğini etkinleştirin. VPN olmadan bağlantıları engelleme gerekli değildir.</string>
-    <string name="vpn_always_on_unsupported">Bu Android sürümünde Her zaman açık VPN doğrulaması desteklenmiyor.</string>
-    <string name="vpn_always_on_unverified">Her zaman açık VPN şu anda doğrulanamıyor. Kontrol etmek için VPN ayarlarını açın.</string>
-    <string name="vpn_open_settings">VPN ayarlarını aç</string>
+    <string name="vpn_always_on_title">Her zaman açık koruma</string>
+    <string name="vpn_always_on_disabled">VPN ayarlarından Her zaman açık seçeneğini açın.</string>
+    <string name="vpn_always_on_unsupported">Bu Android sürümünde kullanılamıyor.</string>
+    <string name="vpn_always_on_unverified">VPN ayarlarında Her zaman açık seçeneğini kontrol edin.</string>
     <string name="app_name">Vidi</string>
 
     <!-- Status Screen -->
@@ -12,28 +10,23 @@
     <string name="status_silent">Sessiz</string>
     <string name="status_monitoring">İzleniyor</string>
     <string name="status_degraded">Düşük koruma</string>
-    <string name="device_not_enrolled">Cihaz Kayıtlı Değil</string>
-    <string name="enable_monitoring_vpn">İzlemeyi Başlat (VPN)</string>
-    <string name="enroll_device">Cihazı Kaydet</string>
+    <string name="enable_monitoring_vpn">Korumayı aç</string>
+    <string name="enroll_device">Kodu tara</string>
     <string name="monitoring_started">İzleme başladı</string>
     <string name="monitoring_starting">İzleme başlatılıyor…</string>
     <string name="status_monitoring_paused">İzleme duraklatıldı</string>
     <string name="notification_permission_required">İzleme ve öğretmen kilit uyarıları için bildirim izni gereklidir.</string>
-    <string name="notification_permission_title">Bildirimlere izin ver</string>
-    <string name="notification_permission_explanation">Android, izleme durumu ve öğretmen kilit uyarıları için bildirim izni gerektirir.</string>
-    <string name="notification_permission_action">Bildirim ayarlarını aç</string>
+    <string name="notification_permission_explanation">Koruma durumu ve kilit uyarıları için gerekli.</string>
     <string name="vpn_start_failed_retry">Kayıt tamamlandı, ancak izleme başlatılamadı. Durum ekranından tekrar deneyin.</string>
-    <string name="full_screen_intent_title">Kilit uyarılarına izin ver</string>
-    <string name="full_screen_intent_explanation">Android, öğretmen kilit uyarılarını diğer uygulamaların üzerinde göstermek için izin gerektirir.</string>
-    <string name="full_screen_intent_action">Tam ekran kilit uyarılarına izin ver</string>
-    <string name="device_id_label">Cihaz Kimliği</string>
+    <string name="full_screen_intent_explanation">Kilit uyarılarının diğer uygulamaların üzerinde görünmesini sağlar.</string>
+    <string name="device_id_label">Cihaz kimliği</string>
     <string name="unassigned">Atanmadı</string>
 
     <!-- Enroll Screen -->
-    <string name="scan_qr_to_enroll">Kayıt için QR Kodu Taratın</string>
-    <string name="camera_permission_required">Kayıt QR kodunu taratmak için kamera izni gereklidir.</string>
-    <string name="grant_permission">İzin Ver</string>
-    <string name="enrolling">Kaydediliyor…</string>
+    <string name="scan_qr_to_enroll">Kamerayı QR koda doğrultun</string>
+    <string name="camera_permission_required">Öğretmeninizin verdiği QR kodu taramak için kameraya izin verin.</string>
+    <string name="grant_permission">Kameraya izin ver</string>
+    <string name="enrolling">Bağlanıyor…</string>
     <string name="invalid_response_server">Sunucudan geçersiz yanıt</string>
     <string name="enrollment_failed">Kayıt başarısız: %1$s</string>
     <string name="network_error">Ağ hatası: %1$s</string>
@@ -55,11 +48,11 @@
     <string name="mandatory_update_notification_text">Uygulamayı kullanmaya devam etmek için güncelleyin.</string>
 
     <!-- Lock Screen -->
-    <string name="focus_mode_active">Odaklanma Modu Aktif</string>
-    <string name="scheduled_until">Şu zamana kadar planlandı: %1$s</string>
-    <string name="scheduled_lock_active">Planlı kilit aktif</string>
-    <string name="locked_indefinitely">Süresiz kilitlendi</string>
-    <string name="focus_instructions">Lütfen derslerinize odaklanın.\nKilidi açmak için eğitmenle iletişime geçin.</string>
+    <string name="focus_mode_active">Odaklanma zamanı</string>
+    <string name="scheduled_until">%1$s saatine kadar</string>
+    <string name="scheduled_lock_active">Planlı odaklanma zamanı</string>
+    <string name="locked_indefinitely">Öğretmeniniz kilidi açana kadar</string>
+    <string name="focus_instructions">Bu cihazın kilidini öğretmeniniz açacak.</string>
 
     <!-- VPN Service -->
     <string name="vpn_notification_title">İzleme Aktif</string>
@@ -77,10 +70,10 @@
     <string name="vpn_consent_denied">VPN izni reddedildi.</string>
 
     <!-- Manual Enrollment -->
-    <string name="manual_enrollment">Manuel Kayıt</string>
-    <string name="enter_token_manually">QR kodu taratamıyorsanız, kayıt kodunu aşağıya girin:</string>
-    <string name="enrollment_token">Kayıt Kodu</string>
-    <string name="enroll">Kaydet</string>
+    <string name="manual_enrollment">Bunun yerine kodu girin</string>
+    <string name="enter_token_manually">Öğretmeninizin verdiği kodu yazın.</string>
+    <string name="enrollment_token">Kod</string>
+    <string name="enroll">Bağlan</string>
 
     <!-- Extracted Hardcoded Strings -->
     <string name="device_admin_declined">Uyarı: Cihaz Yöneticisi reddedildi.</string>
@@ -91,22 +84,22 @@
     <string name="content_desc_focus">Odak</string>
     <string name="content_desc_toggle_manual">Manuel girişi değiştir</string>
     <string name="vpn_required">İzleme için VPN onayı gereklidir.</string>
-    <string name="protection_health_title">Koruma durumu</string>
-    <string name="protection_vpn">İzleme VPN’i</string>
-    <string name="protection_dns">DNS koruması</string>
-    <string name="dns_protection_monitored_detail">İzlenen DNS etkin</string>
-    <string name="dns_protection_degraded_detail">Acil durum yedeği etkin</string>
-    <string name="protection_device_admin">Cihaz Yöneticisi</string>
+    <string name="protection_health_title">Kontroller</string>
+    <string name="protection_vpn">Koruma bağlantısı</string>
+    <string name="protection_dns">Web filtresi</string>
+    <string name="dns_protection_monitored_detail">Web siteleri filtreleniyor</string>
+    <string name="dns_protection_degraded_detail">Acil durum modunda çalışıyor</string>
+    <string name="protection_device_admin">Kaldırma koruması</string>
     <string name="protection_notifications">Bildirimler</string>
-    <string name="protection_notification_blocking">Bildirim engelleme</string>
-    <string name="notification_access_required">Vidi’nin engellenen uygulamaların bildirimlerini kapatabilmesi ve bu cihazda oynatılan medyanın başlığını ve sanatçısını kaydedebilmesi için Bildirim Erişimine izin verin.</string>
-    <string name="protection_full_screen">Tam ekran kilit uyarıları</string>
-    <string name="protection_private_dns">Sistem Özel DNS’i</string>
-    <string name="protection_usage_access">Kullanım Erişimi</string>
-    <string name="usage_access_required">Öğretmenin istediği ekran süresi anlık görüntüsünün alınabilmesi için Kullanım Erişimine izin verin.</string>
-    <string name="private_dns_off_required">Vidi’nin DNS’i görebilmesi için Özel DNS Kapalı olmalıdır.</string>
-    <string name="protection_overlay">Uygulama engelleme katmanı</string>
-    <string name="overlay_permission_required">Vidi’nin diğer uygulamaların üzerinde görünmesine izin verin.</string>
+    <string name="protection_notification_blocking">Bildirim erişimi</string>
+    <string name="notification_access_required">Engellenen uygulamaların bildirimlerini gizler ve çalan medyayı paylaşır.</string>
+    <string name="protection_full_screen">Kilit uyarıları</string>
+    <string name="protection_private_dns">Özel DNS kapalı</string>
+    <string name="protection_usage_access">Uygulama kullanım erişimi</string>
+    <string name="usage_access_required">Öğretmeniniz ekran süresini istediğinde gerekli.</string>
+    <string name="private_dns_off_required">Web filtresinin çalışması için Özel DNS’i kapatın.</string>
+    <string name="protection_overlay">Diğer uygulamaların üzerinde gösterme</string>
+    <string name="overlay_permission_required">Engelleme ekranını göstermek için gerekli.</string>
     <string name="app_block_title">Uygulama engellendi</string>
     <string name="app_block_message">Bu uygulama öğretmeninizin politikası nedeniyle engellendi.</string>
     <string name="app_block_reason_temporarily_blocked">Bu uygulama geçici olarak engellendi.</string>
@@ -147,4 +140,16 @@
     <string-array name="access_reasons"><item>Ödev</item><item>Öğretmenim istedi</item><item>Kişisel / mola</item><item>Diğer</item></string-array>
     <string-array name="access_durations"><item>10 dakika</item><item>30 dakika</item><item>1 saat</item><item>Gün sonuna kadar</item></string-array>
     <string name="app_block_unknown_app">Engellenen uygulama</string>
+    <string name="status_title_protected">Korumanız açık</string>
+    <string name="status_title_paused">Koruma duraklatıldı</string>
+    <string name="status_title_attention">Birkaç şeyin düzeltilmesi gerekiyor</string>
+    <string name="status_subtitle_protected">Her şey hazır. Uygulamayı kapatabilirsiniz.</string>
+    <string name="status_subtitle_paused">Devam etmek için korumayı yeniden açın.</string>
+    <string name="status_subtitle_attention">Aşağıdaki her maddenin yanındaki Düzelt’e dokunun.</string>
+    <string name="welcome_title">Vidi’ye hoş geldiniz</string>
+    <string name="welcome_subtitle">Bu cihazı bağlamak için öğretmeninizin verdiği kodu tarayın.</string>
+    <string name="checks_summary">Hazır: %1$d/%2$d</string>
+    <string name="checks_show_all">Tüm kontrolleri göster</string>
+    <string name="checks_hide_ready">Hazır kontrolleri gizle</string>
+    <string name="check_ready">Hazır</string>
 </resources>

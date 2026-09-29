@@ -1,10 +1,8 @@
 <resources>
-    <string name="vpn_always_on_title">Always-on VPN</string>
-    <string name="vpn_always_on_enabled">Always-on is enabled.</string>
-    <string name="vpn_always_on_disabled">Enable Always-on for reliable monitoring. Block connections without VPN is not required.</string>
-    <string name="vpn_always_on_unsupported">Always-on verification is unsupported on this Android version.</string>
-    <string name="vpn_always_on_unverified">Always-on is not currently verified. Open VPN settings to check.</string>
-    <string name="vpn_open_settings">Open VPN settings</string>
+    <string name="vpn_always_on_title">Always-on protection</string>
+    <string name="vpn_always_on_disabled">Turn on Always-on in VPN settings.</string>
+    <string name="vpn_always_on_unsupported">Not available on this Android version.</string>
+    <string name="vpn_always_on_unverified">Check Always-on in VPN settings.</string>
     <string name="app_name">Vidi</string>
 
     <!-- Status Screen -->
@@ -12,28 +10,23 @@
     <string name="status_silent">Silent</string>
     <string name="status_monitoring">Monitoring</string>
     <string name="status_degraded">Degraded protection</string>
-    <string name="device_not_enrolled">Device Not Enrolled</string>
-    <string name="enable_monitoring_vpn">Enable Monitoring (VPN)</string>
-    <string name="enroll_device">Enroll Device</string>
+    <string name="enable_monitoring_vpn">Turn on protection</string>
+    <string name="enroll_device">Scan code</string>
     <string name="monitoring_started">Monitoring started</string>
     <string name="monitoring_starting">Monitoring is starting…</string>
     <string name="status_monitoring_paused">Monitoring paused</string>
     <string name="notification_permission_required">Notification permission is required for monitoring and teacher lock alerts.</string>
-    <string name="notification_permission_title">Allow notifications</string>
-    <string name="notification_permission_explanation">Android needs notification permission for monitoring status and teacher lock alerts.</string>
-    <string name="notification_permission_action">Open notification settings</string>
+    <string name="notification_permission_explanation">Needed for protection status and lock alerts.</string>
     <string name="vpn_start_failed_retry">Enrolled, but monitoring could not start. Retry from the status screen.</string>
-    <string name="full_screen_intent_title">Allow lock alerts</string>
-    <string name="full_screen_intent_explanation">Android needs permission to show teacher lock alerts over other apps.</string>
-    <string name="full_screen_intent_action">Allow full-screen lock alerts</string>
+    <string name="full_screen_intent_explanation">Lets lock alerts appear over other apps.</string>
     <string name="device_id_label">Device ID</string>
     <string name="unassigned">Unassigned</string>
 
     <!-- Enroll Screen -->
-    <string name="scan_qr_to_enroll">Scan QR Code to Enroll</string>
-    <string name="camera_permission_required">Camera permission is required to scan the enrollment QR code.</string>
-    <string name="grant_permission">Grant Permission</string>
-    <string name="enrolling">Enrolling…</string>
+    <string name="scan_qr_to_enroll">Point the camera at the QR code</string>
+    <string name="camera_permission_required">Allow the camera to scan the QR code from your teacher.</string>
+    <string name="grant_permission">Allow camera</string>
+    <string name="enrolling">Connecting…</string>
     <string name="invalid_response_server">Invalid response from server</string>
     <string name="enrollment_failed">Enrollment failed: %1$s</string>
     <string name="network_error">Network error: %1$s</string>
@@ -45,7 +38,7 @@
     <string name="update_available_update">Update</string>
     <string name="update_required_title">Update required</string>
     <string name="update_required_message">This app needs an update before you can continue.</string>
-    <string name="update_required_retry">Retry</string>
+    <string name="update_required_retry">Try again</string>
     <string name="update_required_open_play">Open Google Play</string>
     <string name="update_ready_title">Update ready</string>
     <string name="update_ready_action">Restart</string>
@@ -55,11 +48,11 @@
     <string name="mandatory_update_notification_text">Update the app to continue using it.</string>
 
     <!-- Lock Screen -->
-    <string name="focus_mode_active">Focus Mode Active</string>
-    <string name="scheduled_until">Scheduled until %1$s</string>
-    <string name="scheduled_lock_active">Scheduled lock active</string>
-    <string name="locked_indefinitely">Locked indefinitely</string>
-    <string name="focus_instructions">Please focus on your studies.\nContact instructor to unlock.</string>
+    <string name="focus_mode_active">Focus time</string>
+    <string name="scheduled_until">Until %1$s</string>
+    <string name="scheduled_lock_active">Scheduled focus time</string>
+    <string name="locked_indefinitely">Until your teacher unlocks it</string>
+    <string name="focus_instructions">Your teacher will unlock this device.</string>
 
     <!-- VPN Service -->
     <string name="vpn_notification_title">Monitoring Active</string>
@@ -77,10 +70,10 @@
     <string name="vpn_consent_denied">VPN consent was denied.</string>
 
     <!-- Manual Enrollment -->
-    <string name="manual_enrollment">Manual Enrollment</string>
-    <string name="enter_token_manually">If you cannot scan the QR code, enter the enrollment token below:</string>
-    <string name="enrollment_token">Enrollment Token</string>
-    <string name="enroll">Enroll</string>
+    <string name="manual_enrollment">Enter the code instead</string>
+    <string name="enter_token_manually">Type the code your teacher gave you.</string>
+    <string name="enrollment_token">Code</string>
+    <string name="enroll">Connect</string>
 
     <!-- Extracted Hardcoded Strings -->
     <string name="device_admin_declined">Warning: Device Admin declined.</string>
@@ -91,22 +84,22 @@
     <string name="content_desc_focus">Focus</string>
     <string name="content_desc_toggle_manual">Toggle manual entry</string>
     <string name="vpn_required">VPN consent is required for monitoring.</string>
-    <string name="protection_health_title">Protection health</string>
-    <string name="protection_vpn">Monitoring VPN</string>
-    <string name="protection_dns">DNS protection</string>
-    <string name="dns_protection_monitored_detail">Monitored DNS active</string>
-    <string name="dns_protection_degraded_detail">Emergency fallback active</string>
-    <string name="protection_device_admin">Device Admin</string>
+    <string name="protection_health_title">Checks</string>
+    <string name="protection_vpn">Protection connection</string>
+    <string name="protection_dns">Web filter</string>
+    <string name="dns_protection_monitored_detail">Filtering websites</string>
+    <string name="dns_protection_degraded_detail">Running in emergency mode</string>
+    <string name="protection_device_admin">Removal protection</string>
     <string name="protection_notifications">Notifications</string>
-    <string name="protection_notification_blocking">Notification blocking</string>
-    <string name="notification_access_required">Allow Notification Access so Vidi can dismiss notifications from blocked apps and record the title and artist of media playing on this device.</string>
-    <string name="protection_full_screen">Full-screen lock alerts</string>
-    <string name="protection_private_dns">System Private DNS</string>
-    <string name="protection_usage_access">Usage Access</string>
-    <string name="usage_access_required">Allow Usage Access so a teacher-requested screen-time snapshot can be collected.</string>
-    <string name="private_dns_off_required">Private DNS must be Off so Vidi can observe DNS.</string>
-    <string name="protection_overlay">App blocking overlay</string>
-    <string name="overlay_permission_required">Allow Vidi to draw over other apps.</string>
+    <string name="protection_notification_blocking">Notification access</string>
+    <string name="notification_access_required">Hides notifications from blocked apps and shares what media is playing.</string>
+    <string name="protection_full_screen">Lock alerts</string>
+    <string name="protection_private_dns">Private DNS off</string>
+    <string name="protection_usage_access">App usage access</string>
+    <string name="usage_access_required">Needed when your teacher asks for screen time.</string>
+    <string name="private_dns_off_required">Turn off Private DNS so the web filter can work.</string>
+    <string name="protection_overlay">Show over other apps</string>
+    <string name="overlay_permission_required">Needed to show the block screen.</string>
     <string name="app_block_title">App blocked</string>
     <string name="app_block_message">This app is blocked by your teacher policy.</string>
     <string name="app_block_reason_temporarily_blocked">This app is temporarily blocked.</string>
@@ -119,8 +112,8 @@
     <string name="app_block_boundary_curfew">Quiet hours end at %1$s.</string>
     <string name="app_block_boundary_daily_limit">Daily limit resets at %1$s.</string>
     <string name="app_block_boundary_weekly_limit">Weekly limit resets Monday at %1$s.</string>
-    <string name="app_block_go_home">Go Home</string>
-    <string name="protection_repair">Repair</string>
+    <string name="app_block_go_home">Go to home screen</string>
+    <string name="protection_repair">Fix</string>
 
     <!-- Remote lock notification -->
     <string name="device_lock_channel_name">Device Lock</string>
@@ -147,4 +140,16 @@
     <string-array name="access_reasons"><item>Homework</item><item>Teacher asked me</item><item>Personal / break</item><item>Other</item></string-array>
     <string-array name="access_durations"><item>10 minutes</item><item>30 minutes</item><item>1 hour</item><item>Until end of day</item></string-array>
     <string name="app_block_unknown_app">Blocked app</string>
+    <string name="status_title_protected">You’re protected</string>
+    <string name="status_title_paused">Protection is paused</string>
+    <string name="status_title_attention">A few things need fixing</string>
+    <string name="status_subtitle_protected">Everything is set up. You can close the app.</string>
+    <string name="status_subtitle_paused">Turn protection back on to continue.</string>
+    <string name="status_subtitle_attention">Tap Fix next to each item below.</string>
+    <string name="welcome_title">Welcome to Vidi</string>
+    <string name="welcome_subtitle">Scan the code from your teacher to connect this device.</string>
+    <string name="checks_summary">Ready: %1$d/%2$d</string>
+    <string name="checks_show_all">Show all checks</string>
+    <string name="checks_hide_ready">Hide ready checks</string>
+    <string name="check_ready">Ready</string>
 </resources>

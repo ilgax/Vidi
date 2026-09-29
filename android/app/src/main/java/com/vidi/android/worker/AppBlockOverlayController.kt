@@ -2,7 +2,6 @@ package com.vidi.android.worker
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
@@ -157,9 +156,9 @@ internal class AppBlockOverlayController(
         val duration = screen.choice(R.array.access_durations, R.string.access_duration)
         val message = EditText(context).apply {
             hint = context.getString(R.string.access_message)
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.LTGRAY)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(147, 197, 253))
+            setTextColor(screen.palette.ink)
+            setHintTextColor(screen.palette.muted)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(screen.palette.accent)
             filters = arrayOf(InputFilter.LengthFilter(280))
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES

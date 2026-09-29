@@ -5,9 +5,10 @@
         <!-- Status and Navigation bars handled via WindowCompat in Activity -->
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowBackground">@color/vidi_canvas</item>
     </style>
     <style name="Theme.Vidi.Lock" parent="Theme.Vidi">
-        <item name="android:windowBackground">#FFF1F2</item>
+        <item name="android:windowBackground">@color/vidi_canvas</item>
         <item name="android:windowDisablePreview">false</item>
     </style>
 </resources>
