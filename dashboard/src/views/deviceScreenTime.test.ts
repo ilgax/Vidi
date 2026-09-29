@@ -86,7 +86,7 @@ describe('Activity Screen Time integration', () => {
     const card = screenTimeCard(await render())
     expect(card.find('.screen-time-pie').exists()).toBe(false)
     expect(card.text()).toContain('0m')
-    expect(card.text()).toContain('No foreground app usage')
+    expect(card.text()).toContain('No app usage was reported')
   })
 
   it('shows unavailable reporting without a pie', async () => {

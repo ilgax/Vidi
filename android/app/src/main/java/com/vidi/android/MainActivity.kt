@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -23,6 +24,7 @@ import com.vidi.android.data.local.StoredLockState
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.ui.LockActivity
 import com.vidi.android.ui.navigation.NavGraph
+import com.vidi.android.ui.theme.VidiTheme
 import com.vidi.android.ui.screens.FlexibleUpdatePromptDialog
 import com.vidi.android.ui.screens.AppUpdateRequiredScreen
 import com.vidi.android.ui.screens.FlexibleUpdateReadyBanner
@@ -88,13 +90,17 @@ class MainActivity : ComponentActivity() {
             val lockLoaded by lockStateLoaded.collectAsState()
             val updateState by appUpdateCoordinator.state.collectAsState()
             val lockActive = startupLockAction(lockState, ZonedDateTime.now()) == StartupLockAction.SHOW
-            MaterialTheme {
+            VidiTheme {
                 val view = androidx.compose.ui.platform.LocalView.current
+                val lightBars = !isSystemInDarkTheme()
                 if (!view.isInEditMode) {
                     SideEffect {
                         val window = (view.context as android.app.Activity).window
                         window.statusBarColor = Color.Transparent.toArgb()
-                        WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = true
+                        WindowCompat.getInsetsController(window, view).apply {
+                            isAppearanceLightStatusBars = lightBars
+                            isAppearanceLightNavigationBars = lightBars
+                        }
                     }
                 }
                 Surface(

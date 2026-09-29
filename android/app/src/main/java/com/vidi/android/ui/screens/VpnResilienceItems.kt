@@ -1,7 +1,5 @@
 package com.vidi.android.ui.screens
 
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,25 +37,25 @@ private fun rememberVpnHealth(): Pair<VpnRecoveryHealth, () -> Unit> {
     return health to { revision++ }
 }
 
+/** Always-on VPN state as last verified by the resilience store. */
 @Composable
-internal fun AlwaysOnVpnSetup() {
-    val context = LocalContext.current
+internal fun rememberAlwaysOnState(): String {
     val (health, _) = rememberVpnHealth()
-    Column {
-        Text(stringResource(R.string.vpn_always_on_title), style = MaterialTheme.typography.bodyMedium)
-        Text(stringResource(when (health.always_on_state) {
-            "enabled" -> R.string.vpn_always_on_enabled
-            "disabled" -> R.string.vpn_always_on_disabled
-            "unsupported" -> R.string.vpn_always_on_unsupported
-            else -> R.string.vpn_always_on_unverified
-        }), style = MaterialTheme.typography.bodySmall)
-        if (health.always_on_state != "unsupported") {
-            TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }) {
-                Text(stringResource(R.string.vpn_open_settings))
-            }
-        }
-    }
+    return health.always_on_state
 }
+
+@Composable
+internal fun alwaysOnCheck(state: String, openSettings: () -> Unit): ProtectionCheck = ProtectionCheck(
+    label = stringResource(R.string.vpn_always_on_title),
+    healthy = state == "enabled" || state == "unsupported",
+    detail = when (state) {
+        "enabled" -> null
+        "disabled" -> stringResource(R.string.vpn_always_on_disabled)
+        "unsupported" -> stringResource(R.string.vpn_always_on_unsupported)
+        else -> stringResource(R.string.vpn_always_on_unverified)
+    },
+    onRepair = if (state == "enabled" || state == "unsupported") null else openSettings,
+)
 
 @Composable
 internal fun VpnDiagnostics() {
