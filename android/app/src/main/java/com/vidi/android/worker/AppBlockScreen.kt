@@ -21,6 +21,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import com.vidi.android.R
+import com.vidi.android.ui.theme.NativePalette
 
 /** Lightweight native views: attaching the blocker never waits for artwork or animation. */
 internal class AppBlockScreen(
@@ -29,16 +30,17 @@ internal class AppBlockScreen(
     packageName: String,
     availabilityMessage: String?,
 ) : ScrollView(context) {
-    private val backgroundColor = Color.rgb(10, 14, 26)
-    private val surfaceColor = Color.rgb(17, 24, 39)
-    private val mutedColor = Color.rgb(174, 185, 204)
-    private val accentColor = Color.rgb(59, 130, 246)
+    val palette = NativePalette(context)
+    private val backgroundColor = palette.canvas
+    private val surfaceColor = palette.surface
+    private val mutedColor = palette.muted
+    private val accentColor = palette.accent
     val controls = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-    val status = label("", 14f, mutedColor).apply {
+    val status = label("", 15f, palette.ink).apply {
         visibility = View.GONE
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        setPadding(dp(16), dp(14), dp(16), dp(14))
-        background = rounded(Color.rgb(24, 37, 57), 14)
+        setPadding(dp(18), dp(14), dp(18), dp(14))
+        background = rounded(palette.accentSoft, 16)
     }
     val requestButton = action(R.string.access_request, primary = true)
     val homeButton = action(R.string.app_block_go_home, primary = false)
@@ -59,7 +61,7 @@ internal class AppBlockScreen(
         hero.addView(photo, FrameLayout.LayoutParams(-1, -1))
         hero.addView(View(context).apply {
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.TRANSPARENT, 0x330A0E1A, backgroundColor))
+                intArrayOf(Color.TRANSPARENT, backgroundColor and 0x33FFFFFF, backgroundColor))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, FrameLayout.LayoutParams(-1, dp(88), Gravity.BOTTOM))
         page.addView(hero, LinearLayout.LayoutParams(-1, 0))
@@ -71,12 +73,16 @@ internal class AppBlockScreen(
         controls.setPadding(dp(24), dp(28), dp(24), dp(24))
         val displayName = appLabel.takeUnless { it.isBlank() || it == packageName }
             ?: context.getString(R.string.app_block_unknown_app)
-        val heading = "${context.getString(R.string.app_block_title)} · $displayName"
-        controls.addView(label(heading, 30f, Color.WHITE, bold = true).apply {
+        controls.addView(label(context.getString(R.string.app_block_title), 15f, mutedColor, bold = true).apply {
             gravity = Gravity.CENTER
         }, row())
+        controls.addView(label(displayName, 34f, palette.ink).apply {
+            gravity = Gravity.CENTER
+            typeface = palette.serif
+            contentDescription = "${context.getString(R.string.app_block_title)} · $displayName"
+        }, row(4))
         if (!availabilityMessage.isNullOrBlank()) {
-            controls.addView(label(availabilityMessage, 14f, Color.rgb(147, 197, 253)), row(8))
+            controls.addView(label(availabilityMessage, 16f, mutedColor).apply { gravity = Gravity.CENTER }, row(10))
         }
         controls.addView(status, row(18))
         controls.addView(requestButton, row(24))
@@ -91,13 +97,24 @@ internal class AppBlockScreen(
         }
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        // The visible photo is 44% of the viewport even after the panel's 24dp overlap.
-        hero.layoutParams = (hero.layoutParams as LinearLayout.LayoutParams).apply { height = (h * 0.44f).toInt() + dp(24) }
-        controls.layoutParams = (controls.layoutParams as FrameLayout.LayoutParams).apply {
-            width = minOf(w, dp(600))
-        }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        // A short, non-blocking entrance; the blocker is interactive immediately.
+        controls.alpha = 0f
+        controls.translationY = dp(18).toFloat()
+        controls.animate().alpha(1f).translationY(0f).setDuration(420)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // Size the photo within the same measure pass so the first frame is
+        // already laid out; the visible photo is 44% of the viewport even
+        // after the panel's 24dp overlap.
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val h = MeasureSpec.getSize(heightMeasureSpec)
+        (hero.layoutParams as LinearLayout.LayoutParams).height = (h * 0.44f).toInt() + dp(24)
+        (controls.layoutParams as FrameLayout.LayoutParams).width = minOf(w, dp(600))
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     fun setPhoto(bitmap: Bitmap) {
@@ -135,12 +152,12 @@ internal class AppBlockScreen(
         isAllCaps = false
         textSize = 16f
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        setTextColor(Color.WHITE)
-        minHeight = dp(54)
-        minimumHeight = dp(54)
+        setTextColor(if (primary) palette.onAccent else palette.ink)
+        minHeight = dp(56)
+        minimumHeight = dp(56)
         setPadding(dp(16), dp(12), dp(16), dp(12))
-        background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF),
-            rounded(if (primary) accentColor else Color.rgb(25, 35, 52), 16), null)
+        background = RippleDrawable(ColorStateList.valueOf(if (primary) 0x33FFFFFF else 0x1A000000),
+            rounded(if (primary) accentColor else palette.surfaceSubtle, 28), null)
         stateListAnimator = null
     }
 
@@ -154,15 +171,15 @@ internal class AppBlockScreen(
             override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View =
                 style(super.getDropDownView(position, convertView, parent))
             private fun style(view: View) = (view as TextView).apply {
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.rgb(25, 35, 52))
+                setTextColor(palette.ink)
+                setBackgroundColor(palette.surfaceSubtle)
                 setPadding(dp(16), dp(16), dp(16), dp(16))
                 textSize = 16f
                 minHeight = dp(54)
             }
         }
         contentDescription = context.getString(labelRes)
-        background = rounded(Color.rgb(25, 35, 52), 12)
+        background = rounded(palette.surfaceSubtle, 14)
         clipToOutline = true
         minimumHeight = dp(54)
     }

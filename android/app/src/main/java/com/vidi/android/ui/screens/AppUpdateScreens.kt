@@ -8,54 +8,68 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.vidi.android.R
+import com.vidi.android.ui.theme.LocalVidiPalette
+import com.vidi.android.ui.theme.Reveal
+import com.vidi.android.ui.theme.VidiCard
+import com.vidi.android.ui.theme.VidiMark
 
 @Composable
 fun AppUpdateRequiredScreen(
     onRetry: () -> Unit,
     onOpenPlayStore: () -> Unit,
 ) {
+    val palette = LocalVidiPalette.current
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.surface,
+        color = palette.canvas,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(horizontal = 24.dp, vertical = 32.dp),
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(
-                text = stringResource(R.string.update_required_title),
-                style = MaterialTheme.typography.headlineMedium,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = stringResource(R.string.update_required_message),
-                style = MaterialTheme.typography.bodyLarge,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-            Button(onClick = onRetry) {
-                Text(stringResource(R.string.update_required_retry))
+            Reveal {
+                Column {
+                    VidiMark(size = 56.dp)
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Text(
+                        text = stringResource(R.string.update_required_title),
+                        style = MaterialTheme.typography.displaySmall,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = stringResource(R.string.update_required_message),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = palette.muted,
+                    )
+                }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(onClick = onOpenPlayStore) {
-                Text(stringResource(R.string.update_required_open_play))
+            Spacer(modifier = Modifier.height(28.dp))
+            Reveal(120) {
+                Column {
+                    Button(onClick = onOpenPlayStore, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                        Text(stringResource(R.string.update_required_open_play), style = MaterialTheme.typography.titleMedium)
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                        Text(stringResource(R.string.update_required_retry), style = MaterialTheme.typography.titleMedium)
+                    }
+                }
             }
         }
     }
@@ -86,34 +100,33 @@ fun FlexibleUpdatePromptDialog(
             }
         },
         dismissButton = {
-            OutlinedButton(onClick = onLater) {
+            TextButton(onClick = onLater) {
                 Text(stringResource(R.string.update_available_later))
             }
         },
+        containerColor = LocalVidiPalette.current.surface,
     )
 }
 
 @Composable
 fun FlexibleUpdateReadyBanner(onComplete: () -> Unit) {
-    Surface(
+    VidiCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(12.dp),
-        tonalElevation = 4.dp,
-        shadowElevation = 4.dp,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 text = stringResource(R.string.update_ready_title),
                 modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.titleMedium,
             )
+            Spacer(modifier = Modifier.width(12.dp))
             Button(onClick = onComplete) {
                 Text(stringResource(R.string.update_ready_action))
             }

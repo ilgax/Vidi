@@ -888,7 +888,7 @@
       "captured": "Captured {time}",
       "app": "App",
       "foreground": "Foreground time",
-      "no_usage": "No foreground app usage was reported for this school day.",
+      "no_usage": "No app usage was reported for this day.",
       "empty": "No current screen-time snapshot.",
       "analytics": {
         "title": "Screen-time analytics",
@@ -1984,7 +1984,7 @@
       "day": "until end of day"
     },
     "reason": {
-      "schoolwork": "Schoolwork",
+      "schoolwork": "Homework",
       "teacher": "Teacher asked me",
       "break": "Personal / break",
       "other": "Other"
