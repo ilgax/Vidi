@@ -7,12 +7,15 @@
     </dialog>
     <div class="workspace-main">
       <button v-if="sidebarHidden" ref="sidebarOpener" class="icon-button navigation-launcher desktop-navigation-launcher" :aria-label="$t('app.show_sidebar')" :title="$t('app.show_sidebar')" aria-controls="desktop-navigation" :aria-expanded="false" @click="showSidebar"><UiIcon name="panel-open" /></button>
-      <button class="icon-button navigation-launcher mobile-menu-button" :aria-label="$t('app.open_navigation')" :aria-expanded="mobileOpen" @click="openMobile"><UiIcon name="menu" /></button>
+      <header class="mobile-topbar">
+        <RouterLink to="/" class="brand-lockup"><span class="brand-mark"><UiIcon name="eye" /></span><span class="brand-name">Vidi</span></RouterLink>
+        <button class="icon-button mobile-menu-button" :aria-label="$t('app.open_navigation')" :aria-expanded="mobileOpen" @click="openMobile"><UiIcon name="menu" /></button>
+      </header>
       <div v-if="auth.impersonateUser" class="impersonation-banner">
         <span>{{ $t('app.impersonating') }} <strong>{{ impersonateName }}</strong> · {{ $t('app.roles.' + auth.impersonateUser.role) }}</span>
         <button @click="auth.stopImpersonating()">{{ $t('app.stop_impersonating') }} &times;</button>
       </div>
-      <main id="workspace-main" tabindex="-1" class="workspace-content"><RouterView :key="routerViewKey" /></main>
+      <main id="workspace-main" tabindex="-1" class="workspace-content"><RouterView v-slot="{ Component }"><Transition name="page" mode="out-in"><component :is="Component" :key="routerViewKey" /></Transition></RouterView></main>
     </div>
     <CommandMenu ref="commandMenu" @open="closeMobile" />
     <ToastContainer />
@@ -24,10 +27,10 @@
   <Transition name="fcm-toast">
     <div
       v-if="fcmToast"
-      class="fixed bottom-6 right-6 z-50 max-w-sm bg-slate-900 text-white rounded-xl shadow-xl border border-slate-700 px-5 py-4"
+      class="fixed bottom-6 right-6 z-50 max-w-sm rounded-2xl bg-slate-900 px-5 py-4 text-white shadow-lg dark:bg-slate-100 dark:text-slate-900"
     >
       <p class="font-semibold text-sm">{{ fcmToast.title }}</p>
-      <p class="text-sm mt-1 text-slate-300">{{ fcmToast.body }}</p>
+      <p class="mt-1 text-sm opacity-80">{{ fcmToast.body }}</p>
       <RouterLink v-if="fcmToast.url" :to="fcmToast.url" class="text-sm underline">{{ $t('incidents.details') }}</RouterLink>
     </div>
   </Transition>
@@ -143,6 +146,6 @@ const impersonateName = computed(() => {
 
 
 <style scoped>
-.fcm-toast-enter-active, .fcm-toast-leave-active { transition: opacity .2s, transform .2s; }
+.fcm-toast-enter-active, .fcm-toast-leave-active { transition: opacity .35s var(--ease), transform .35s var(--ease); }
 .fcm-toast-enter-from, .fcm-toast-leave-to { opacity: 0; transform: translateY(12px); }
 </style>

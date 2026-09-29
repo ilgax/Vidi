@@ -84,7 +84,7 @@
           <div class="rounded-xl bg-slate-50 p-4 dark:bg-slate-950/50">
             <div class="mb-3 flex items-center justify-between gap-3">
               <h4 class="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">{{ mt('how_to_test') }}</h4>
-              <button type="button" class="text-xs font-semibold text-blue-600 disabled:opacity-50 dark:text-blue-400" :disabled="!diagnostic.active || diagnosticLoading" @click="refreshDiagnostic(false)">{{ mt('refresh_status') }}</button>
+              <button type="button" class="text-xs font-semibold text-brand-600 disabled:opacity-50 dark:text-blue-400" :disabled="!diagnostic.active || diagnosticLoading" @click="refreshDiagnostic(false)">{{ mt('refresh_status') }}</button>
             </div>
             <ol class="space-y-2 text-xs leading-5 text-slate-600 dark:text-slate-300">
               <li><span class="mr-2 font-semibold text-slate-900 dark:text-white">1.</span>{{ mt('steps.one') }}</li>
@@ -150,7 +150,7 @@ interface DiagnosticStatus {
 type ProfileKind = 'a' | 'b' | 'c' | 'd'
 
 const profileTests: Array<{kind: ProfileKind; labelClass: string; hoverClass: string}> = [
-  {kind: 'a', labelClass: 'text-blue-600 dark:text-blue-400', hoverClass: 'hover:border-blue-300 hover:bg-blue-50/50 dark:hover:border-blue-700 dark:hover:bg-blue-950/20'},
+  {kind: 'a', labelClass: 'text-brand-600 dark:text-blue-400', hoverClass: 'hover:border-blue-300 hover:bg-blue-50/50 dark:hover:border-blue-700 dark:hover:bg-blue-950/20'},
   {kind: 'b', labelClass: 'text-violet-600 dark:text-violet-400', hoverClass: 'hover:border-violet-300 hover:bg-violet-50/50 dark:hover:border-violet-700 dark:hover:bg-violet-950/20'},
   {kind: 'c', labelClass: 'text-emerald-600 dark:text-emerald-400', hoverClass: 'hover:border-emerald-300 hover:bg-emerald-50/50 dark:hover:border-emerald-700 dark:hover:bg-emerald-950/20'},
   {kind: 'd', labelClass: 'text-amber-600 dark:text-amber-400', hoverClass: 'hover:border-amber-300 hover:bg-amber-50/50 dark:hover:border-amber-700 dark:hover:bg-amber-950/20'},

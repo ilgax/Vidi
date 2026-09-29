@@ -50,7 +50,7 @@
         </li>
       </ul>
 
-      <p v-else-if="!loadError" class="rounded-md border border-dashed border-slate-200 px-3 py-4 text-center text-sm italic text-slate-500 dark:border-slate-700 dark:text-slate-400">{{ $t('media_activity.empty') }}</p>
+      <p v-else-if="!loadError" class="rounded-md border border-dashed border-slate-200 px-3 py-4 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">{{ $t('media_activity.empty') }}</p>
 
       <div v-if="loadMoreError" class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/20 dark:text-amber-200" role="alert">
         <span>{{ $t('media_activity.load_more_error') }}</span>

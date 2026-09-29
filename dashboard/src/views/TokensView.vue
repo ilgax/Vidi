@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-4">
-      <div><p class="eyebrow">{{ $t('console.connect_devices') }}</p><h2 class="page-title">{{ $t('tokens.title') }}</h2><p class="page-description">{{ $t('console.enrollment_description') }}</p></div>
+      <div><h2 class="page-title">{{ $t('tokens.title') }}</h2></div>
       <button @click="showIssue = true" class="btn-primary whitespace-nowrap">{{ $t('tokens.issue_btn') }}</button>
     </div>
 
@@ -19,38 +19,38 @@
       <div class="skeleton h-4 w-32 rounded-md"></div>
       <div v-for="i in 5" :key="i" class="skeleton h-12 w-full rounded-md shadow-sm"></div>
     </div>
-    <div v-else-if="filtered.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('tokens.empty') }}</div>
+    <div v-else-if="filtered.length === 0" class="text-sm text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 p-10 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('tokens.empty') }}</div>
 
     <template v-else>
-      <div class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
+      <div class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm">
         <table class="w-full min-w-[760px] text-sm text-left">
           <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
             <tr>
-              <th class="px-5 py-3">{{ $t('tokens.columns.student') }}</th>
-              <th class="px-5 py-3">{{ $t('tokens.columns.code') }}</th>
-              <th class="px-5 py-3 w-32">{{ $t('tokens.columns.status') }}</th>
-              <th class="px-5 py-3">{{ $t('tokens.columns.expires') }}</th>
-              <th class="px-5 py-3 text-right">{{ $t('tokens.columns.actions') }}</th>
+              <th class="px-6 py-4">{{ $t('tokens.columns.student') }}</th>
+              <th class="px-6 py-4">{{ $t('tokens.columns.code') }}</th>
+              <th class="px-6 py-4 w-32">{{ $t('tokens.columns.status') }}</th>
+              <th class="px-6 py-4">{{ $t('tokens.columns.expires') }}</th>
+              <th class="px-6 py-4 text-right"><span class="sr-only">{{ $t('tokens.columns.actions') }}</span></th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
             <tr v-for="t in paged" :key="t.id" 
-                class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
-                :class="tokenStatus(t) === 'active' ? '' : 'opacity-60 grayscale-[30%]'">
-              <td class="px-5 py-3">
-                <RouterLink :to="`/students/${t.student_id}`" class="font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors">
+                class=" hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                :class="tokenStatus(t) === 'active' ? '' : 'text-slate-500 [&_a]:text-slate-500'">
+              <td class="px-6 py-4">
+                <RouterLink :to="`/students/${t.student_id}`" class="student-name-link">
                   {{ studentName(t.student_id) }}
                 </RouterLink>
               </td>
-              <td class="px-5 py-3 font-mono text-xs font-medium text-slate-600 dark:text-slate-400"><RouterLink :to="`/tokens/${t.id}`" class="text-blue-600 dark:text-blue-400 hover:underline">{{ t.token }}</RouterLink></td>
-              <td class="px-5 py-3">
+              <td class="px-6 py-4 font-mono text-sm tracking-wide text-slate-600 dark:text-slate-400"><RouterLink :to="`/tokens/${t.id}`" class="hover:text-brand-700 hover:underline dark:hover:text-brand-200">{{ t.token }}</RouterLink></td>
+              <td class="px-6 py-4">
                 <span :class="statusBadge(tokenStatus(t))">{{ $t(`tokens.status.${tokenStatus(t)}`) }}</span>
               </td>
-              <td class="px-5 py-3 text-xs font-medium text-slate-500 dark:text-slate-400">{{ fmtDate(t.expires_at) }}</td>
-              <td class="px-5 py-3 text-right space-x-4">
+              <td class="px-6 py-4 text-slate-500 dark:text-slate-400">{{ fmtDate(t.expires_at) }}</td>
+              <td class="px-6 py-4 text-right space-x-4">
                 <RouterLink
                   :to="`/tokens/${t.id}`"
-                  class="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 transition-colors"
+                  class="text-action"
                 >
                   {{ $t('tokens.detail.view') }}
                 </RouterLink>
@@ -62,11 +62,11 @@
       </div>
 
       <!-- Pagination -->
-      <div v-if="filtered.length > PAGE_SIZE" class="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400 px-1 pt-2">
+      <div v-if="filtered.length > PAGE_SIZE" class="flex items-center justify-between text-sm text-slate-500 dark:text-slate-400 px-1 pt-2">
         <span>{{ $t('tokens.pagination', { start: page * PAGE_SIZE + 1, end: Math.min((page + 1) * PAGE_SIZE, filtered.length), total: filtered.length }) }}</span>
         <div class="flex gap-2">
-          <button @click="page--" :disabled="page === 0" class="px-3 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-sm hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:pointer-events-none text-slate-700 dark:text-slate-300">{{ $t('btn.previous') }}</button>
-          <button @click="page++" :disabled="(page + 1) * PAGE_SIZE >= filtered.length" class="px-3 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-sm hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:pointer-events-none text-slate-700 dark:text-slate-300">{{ $t('btn.next') }}</button>
+          <button @click="page--" :disabled="page === 0" class="btn-secondary">{{ $t('btn.previous') }}</button>
+          <button @click="page++" :disabled="(page + 1) * PAGE_SIZE >= filtered.length" class="btn-secondary">{{ $t('btn.next') }}</button>
         </div>
       </div>
     </template>
@@ -126,7 +126,7 @@ function statusBadge(s: string): string {
 }
 
 function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleString()
+  return new Date(iso).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})
 }
 
 const filtered = computed(() => {

@@ -71,7 +71,7 @@ describe('sidebar utilities', () => {
     expect(document.activeElement?.getAttribute('placeholder')).toBe('Search pages…')
     expect(wrapper.emitted('open')).toHaveLength(1)
     const input = document.querySelector('input')!
-    input.value = 'Enrollment'; input.dispatchEvent(new Event('input', {bubbles: true})); await flushPromises()
+    input.value = 'Add devices'; input.dispatchEvent(new Event('input', {bubbles: true})); await flushPromises()
     document.querySelector('form')!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true})); await flushPromises()
     expect(router.currentRoute.value.path).toBe('/tokens')
     expect(document.querySelector('dialog')?.open).toBe(false)

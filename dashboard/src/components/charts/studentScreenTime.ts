@@ -3,16 +3,16 @@ import type {DnsWindow} from './types'
 // Android ApplicationInfo category IDs. Labels/colors describe platform metadata,
 // never individual package identities. Unknown and missing IDs belong to Other.
 export const screenTimeCategories = [
-  {id: 'games', androidId: 0, color: '#f6ca78'},
-  {id: 'audio', androidId: 1, color: '#31ad91'},
-  {id: 'video', androidId: 2, color: '#ee92be'},
-  {id: 'images', androidId: 3, color: '#d19b68'},
-  {id: 'social', androidId: 4, color: '#aa88d5'},
-  {id: 'news', androidId: 5, color: '#74b5ac'},
-  {id: 'maps', androidId: 6, color: '#a6b86b'},
-  {id: 'productivity', androidId: 7, color: '#69a9ed'},
-  {id: 'accessibility', androidId: 8, color: '#cc92a3'},
-  {id: 'other', androidId: null, color: '#9b9cae'},
+  {id: 'games', androidId: 0, color: '#d9a441'},
+  {id: 'audio', androidId: 1, color: '#3f7a5d'},
+  {id: 'video', androidId: 2, color: '#c47a6a'},
+  {id: 'images', androidId: 3, color: '#b98a5e'},
+  {id: 'social', androidId: 4, color: '#8a6a9a'},
+  {id: 'news', androidId: 5, color: '#5f9a93'},
+  {id: 'maps', androidId: 6, color: '#9aa35a'},
+  {id: 'productivity', androidId: 7, color: '#5b7c99'},
+  {id: 'accessibility', androidId: 8, color: '#c89aa8'},
+  {id: 'other', androidId: null, color: '#a79f93'},
 ] as const
 type Category = typeof screenTimeCategories[number]['id']
 

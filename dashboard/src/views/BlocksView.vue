@@ -1,14 +1,12 @@
 <template>
   <div class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <div><p class="eyebrow">{{ $t('console.network_and_access') }}</p><h2 class="page-title">{{ $t('blocks.title') }}</h2><p class="page-description">{{ $t('console.controls_description') }}</p></div>
-      <div role="group" :aria-label="$t('blocks.title')" class="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1">
+      <div><h2 class="page-title">{{ $t('blocks.title') }}</h2></div>
+      <div role="group" :aria-label="$t('blocks.title')" class="segmented">
         <button
           v-for="value in (['categories', 'domains', 'apps', 'requests'] as const)"
           :key="value"
           :aria-pressed="tab === value"
-          class="rounded px-3 py-1.5 text-sm font-semibold transition-colors"
-          :class="tab === value ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'"
           @click="tab = value"
         >{{ $t(`blocks.tabs.${value}`) }}</button>
       </div>
@@ -18,13 +16,13 @@
       <section class="surface policy-scope">
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div class="space-y-1">
-            <label class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ $t('blocks.categories.scope') }}</label>
+            <label class="text-sm font-medium text-slate-500 dark:text-slate-400">{{ $t('blocks.categories.scope') }}</label>
             <select :aria-label="$t('blocks.categories.scope')" v-model="categoryStudentId" class="input min-w-64" @change="loadCategories">
               <option value="">{{ $t('blocks.categories.global') }}</option>
               <option v-for="student in students" :key="student.id" :value="student.id">{{ studentName(student) }}</option>
             </select>
           </div>
-          <p v-if="categories.length" class="text-xs text-slate-400">
+          <p v-if="categories.length && auth.effectiveRole === 'dev'" class="text-xs text-slate-400">
             {{ $t('blocks.categories.dataset', { version: categories[0].dataset.version, revision: categories[0].dataset.revision.slice(0, 12) }) }}
           </p>
         </div>
@@ -76,28 +74,28 @@
       <div v-if="loading" class="space-y-3">
         <div v-for="i in 3" :key="i" class="skeleton h-12 w-full rounded-md shadow-sm"></div>
       </div>
-      <div v-else-if="blocks.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('blocks.empty') }}</div>
-      <div v-else class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
+      <div v-else-if="blocks.length === 0" class="text-sm text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 p-10 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('blocks.empty') }}</div>
+      <div v-else class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm">
         <table class="w-full text-sm text-left">
           <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
             <tr>
-              <th class="px-5 py-3">{{ $t('blocks.columns.domain') }}</th>
-              <th class="px-5 py-3">{{ $t('blocks.columns.action') }}</th>
-              <th class="px-5 py-3">{{ $t('blocks.columns.scope') }}</th>
-              <th class="px-5 py-3">{{ $t('blocks.columns.created') }}</th>
-              <th class="px-5 py-3 text-right">{{ $t('blocks.columns.actions') }}</th>
+              <th class="px-6 py-4">{{ $t('blocks.columns.domain') }}</th>
+              <th class="px-6 py-4">{{ $t('blocks.columns.action') }}</th>
+              <th class="px-6 py-4">{{ $t('blocks.columns.scope') }}</th>
+              <th class="px-6 py-4">{{ $t('blocks.columns.created') }}</th>
+              <th class="px-6 py-4 text-right">{{ $t('blocks.columns.actions') }}</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
-            <tr v-for="rule in paged" :key="rule.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-              <td class="px-5 py-3 font-medium text-slate-700 dark:text-slate-300">{{ rule.domain }}</td>
-              <td class="px-5 py-3"><span :class="rule.action === 'allow' ? 'badge-green' : 'badge-red'">{{ $t(`blocks.actions.${rule.action}`) }}</span></td>
-              <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">
+            <tr v-for="rule in paged" :key="rule.id" class=" hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+              <td class="px-6 py-4 font-medium text-slate-700 dark:text-slate-300">{{ rule.domain }}</td>
+              <td class="px-6 py-4"><span :class="rule.action === 'allow' ? 'badge-green' : 'badge-red'">{{ $t(`blocks.actions.${rule.action}`) }}</span></td>
+              <td class="px-6 py-4 text-slate-500 dark:text-slate-400 text-xs">
                 <span v-if="!rule.student_id" class="badge-gray">{{ $t('blocks.scope.all') }}</span>
                 <span v-else>{{ studentNameById(rule.student_id) ?? $t('blocks.scope.per_student') }}</span>
               </td>
-              <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">{{ fmtDate(rule.created_at) }}</td>
-              <td class="px-5 py-3 text-right"><OverflowMenu :label="$t('refinement.actions_for', { name: rule.domain })" :items="[{ id: 'delete', label: $t('btn.delete'), destructive: true }]" @select="deleteRule(rule.id)" /></td>
+              <td class="px-6 py-4 text-slate-500 dark:text-slate-400 text-xs">{{ fmtDate(rule.created_at) }}</td>
+              <td class="px-6 py-4 text-right"><OverflowMenu :label="$t('refinement.actions_for', { name: rule.domain })" :items="[{ id: 'delete', label: $t('btn.delete'), destructive: true }]" @select="deleteRule(rule.id)" /></td>
             </tr>
           </tbody>
         </table>
@@ -127,6 +125,8 @@ import AccessRequestsPanel from '../components/AccessRequestsPanel.vue'
 import { useRoute } from 'vue-router'
 import { watch } from 'vue'
 import AppBlockingPanel from '../components/AppBlockingPanel.vue'
+import { useAuthStore } from '../stores/auth'
+const auth = useAuthStore()
 
 type PolicyMode = 'inherit' | 'on' | 'off'
 interface BlockRule { id: string; domain: string; student_id: string | null; created_at: string; action: 'block' | 'allow' }

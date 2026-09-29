@@ -21,7 +21,7 @@ function action(type: string) {
   return t(`incidents.types.${type}.action`)
 }
 function formatDate(iso: string) {
-  return new Date(iso).toLocaleString()
+  return new Date(iso).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})
 }
 function age(iso: string) {
   const minutes = Math.max(

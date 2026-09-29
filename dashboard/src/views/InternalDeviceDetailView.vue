@@ -166,7 +166,7 @@
             <span v-if="protectionIssues.length" class="badge-red">{{ protectionIssueLabel(protectionIssues.length) }}</span>
           </div>
 
-          <div v-if="!device.protection_health" class="pt-3 text-sm italic text-slate-500 dark:text-slate-400">
+          <div v-if="!device.protection_health" class="pt-3 text-sm text-slate-500 dark:text-slate-400">
             {{ $t('device_detail.protection.compatibility') }}
           </div>
           <div v-else class="grid gap-3 pt-3">
@@ -229,7 +229,7 @@
               <select
                 v-if="device.platform !== 'android'"
                 v-model="lockDuration"
-                class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 shadow-sm outline-none transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-500/50 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
+                class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 shadow-sm outline-none transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-brand-500/50 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
               >
                 <option :value="0">{{ $t('device_detail.remote.until_unlocked') }}</option>
                 <option :value="15">{{ $t('device_detail.remote.durations.m15') }}</option>
@@ -242,13 +242,13 @@
               <input
                 v-model="lockMessage"
                 :placeholder="$t('device_detail.remote.msg_placeholder')"
-                class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 shadow-sm outline-none transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-500/50 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
+                class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 shadow-sm outline-none transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-brand-500/50 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
               />
               <div class="relative flex items-center">
                 <input
                   v-model="lockImageUrl"
                   :placeholder="$t('device_detail.remote.img_placeholder')"
-                  class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 pr-9 text-xs text-slate-900 shadow-sm outline-none transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-500/50 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
+                  class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 pr-9 text-xs text-slate-900 shadow-sm outline-none transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-brand-500/50 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
                 />
                 <button
                   @click="triggerFileUpload"
@@ -285,7 +285,7 @@
           <span v-if="integrity" :class="integrityBadge">{{ integrityStateLabel(integrity.state) }}</span>
         </div>
 
-        <div v-if="!integrity" class="pt-3 text-sm italic text-slate-500 dark:text-slate-400">
+        <div v-if="!integrity" class="pt-3 text-sm text-slate-500 dark:text-slate-400">
           {{ $t('device_detail.integrity.never_ran') }}
         </div>
         <dl v-else class="grid grid-cols-2 gap-x-4 gap-y-2 pt-3 text-sm sm:grid-cols-3 xl:grid-cols-5">
@@ -339,7 +339,7 @@
           <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <h2 class="compact-heading">{{ $t('device_detail.screen_time.title') }}</h2>
             <span v-if="screenTime?.snapshot" class="text-xs text-slate-400" :title="screenTimeSnapshotTitle">{{ screenTimeSnapshotFreshness }}</span>
-            <span v-if="screenTimeRefreshing" class="text-xs font-medium text-blue-600 dark:text-blue-400">· {{ $t('device_detail.screen_time.refreshing') }}</span>
+            <span v-if="screenTimeRefreshing" class="text-xs font-medium text-brand-600 dark:text-blue-400">· {{ $t('device_detail.screen_time.refreshing') }}</span>
           </div>
           <button type="button" class="btn-secondary px-3 py-1.5 text-xs" :disabled="requestingScreenTime || !!screenTime?.pending_request" @click="requestScreenTimeFromUi">
             {{ requestingScreenTime ? $t('device_detail.screen_time.requesting') : $t('device_detail.screen_time.refresh') }}
@@ -410,10 +410,10 @@
                 <p v-if="!visibleScreenTimeEntries.length" class="p-3 text-sm text-slate-500" role="status">{{ $t('device_detail.screen_time.analytics.empty') }}</p>
               </div>
             </div>
-            <p v-else class="text-sm italic text-slate-500 dark:text-slate-400">{{ $t('device_detail.screen_time.no_usage') }}</p>
+            <p v-else class="text-sm text-slate-500 dark:text-slate-400">{{ $t('device_detail.screen_time.no_usage') }}</p>
           </div>
           <p v-else-if="requestingScreenTime" class="rounded-md border border-dashed border-slate-200 px-3 py-3 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">{{ $t('device_detail.screen_time.requesting_current') }}</p>
-          <p v-else-if="!screenTime?.pending_request" class="text-sm italic text-slate-500 dark:text-slate-400">{{ $t('device_detail.screen_time.empty') }}</p>
+          <p v-else-if="!screenTime?.pending_request" class="text-sm text-slate-500 dark:text-slate-400">{{ $t('device_detail.screen_time.empty') }}</p>
         </div>
       </section>
       <BrowsingActivityPanel
@@ -550,7 +550,7 @@
             role="status"
           >{{ $t('device_detail.ios.showing_cached_apps') }}</p>
           <div v-if="iosAppsLoading" class="skeleton h-16 w-full rounded-md"></div>
-          <div v-else-if="!iosApps.length" class="text-sm text-slate-500 dark:text-slate-400 italic">
+          <div v-else-if="!iosApps.length" class="text-sm text-slate-500 dark:text-slate-400">
             {{ iosAppsRefreshing
               ? $t('device_detail.ios.refreshing')
               : (iosInfo?.apps_state === 'success' ? $t('device_detail.ios.apps_empty') : $t('device_detail.ios.apps_none')) }}
@@ -596,7 +596,7 @@
               <button
                 v-if="dnsStats.top_domains.length > DNS_OVERVIEW_LIMIT || dnsDomainsExpanded"
                 type="button"
-                class="text-xs font-semibold text-blue-700 hover:text-blue-900 dark:text-blue-400 dark:hover:text-blue-300"
+                class="text-xs font-semibold text-brand-700 hover:text-brand-800 dark:text-blue-400 dark:hover:text-brand-200"
                 @click="dnsDomainsExpanded = !dnsDomainsExpanded"
               >{{ dnsDomainsExpanded ? $t('device_detail.stats.show_less') : $t('device_detail.stats.view_all_domains') }}</button>
             </div>
@@ -631,7 +631,7 @@
             <h2 class="compact-heading">{{ $t('device_detail.logs.title') }}</h2>
             <span class="text-xs text-slate-400">{{ $t('device_detail.logs.recent') }}</span>
           </div>
-          <div v-if="dnsLogs.length === 0" class="mt-3 rounded-md border border-dashed border-slate-200 px-3 py-4 text-center text-sm italic text-slate-500 dark:border-slate-700 dark:text-slate-400">{{ $t('device_detail.logs.empty') }}</div>
+          <div v-if="dnsLogs.length === 0" class="mt-3 rounded-md border border-dashed border-slate-200 px-3 py-4 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">{{ $t('device_detail.logs.empty') }}</div>
           <div v-else class="mt-3 overflow-x-auto rounded-md border border-slate-200 dark:border-slate-800">
             <table class="w-full min-w-[28rem] text-left text-xs">
               <thead class="border-b border-slate-200 bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500 dark:border-slate-700/50 dark:bg-slate-800/50 dark:text-slate-400">

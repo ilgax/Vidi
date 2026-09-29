@@ -1,7 +1,7 @@
 <template>
   <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-6 space-y-5">
     <div class="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-2">
-      <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide">{{ t('account.passkey.title') }}</h3>
+      <h3 class="section-title">{{ t('account.passkey.title') }}</h3>
       <button v-if="passkeyAvailable" type="button" class="btn-secondary" :disabled="loading || loadFailed || passkeys.length >= 10" @click="open('add')">{{ t('account.passkey.add') }}</button>
       <a v-else :href="configuredPasskeyAccount" class="btn-secondary">{{ t('account.passkey.manage_on_domain', { host: configuredPasskeyHost }) }}</a>
     </div>
