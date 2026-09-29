@@ -48,7 +48,7 @@
     <string name="mandatory_update_notification_text">Update the app to continue using it.</string>
 
     <!-- Lock Screen -->
-    <string name="focus_mode_active">Focus time</string>
+    <string name="focus_mode_active">Device Locked</string>
     <string name="scheduled_until">Until %1$s</string>
     <string name="scheduled_lock_active">Scheduled focus time</string>
     <string name="locked_indefinitely">Until your teacher unlocks it</string>

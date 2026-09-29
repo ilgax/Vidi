@@ -48,7 +48,7 @@
     <string name="mandatory_update_notification_text">Uygulamayı kullanmaya devam etmek için güncelleyin.</string>
 
     <!-- Lock Screen -->
-    <string name="focus_mode_active">Odaklanma zamanı</string>
+    <string name="focus_mode_active">Cihaz Kilitlendi</string>
     <string name="scheduled_until">%1$s saatine kadar</string>
     <string name="scheduled_lock_active">Planlı odaklanma zamanı</string>
     <string name="locked_indefinitely">Öğretmeniniz kilidi açana kadar</string>

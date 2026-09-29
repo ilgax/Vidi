@@ -123,7 +123,7 @@ internal class SecureLockOverlay(
         val density = view.context.resources.displayMetrics.density
         listOfNotNull(
             context.getString(R.string.focus_mode_active) to true,
-            state.message?.let { it to false },
+            state.message?.takeIf { it.isNotBlank() }?.let { it to false },
             context.getString(R.string.locked_indefinitely) to false,
             context.getString(R.string.focus_instructions) to false,
         ).forEachIndexed { index, (text, title) ->
@@ -136,7 +136,7 @@ internal class SecureLockOverlay(
                     setTextColor(palette.ink)
                 } else {
                     textSize = 17f
-                    setTextColor(if (index == 1 && state.message != null) palette.ink else palette.muted)
+                    setTextColor(if (index == 1 && !state.message.isNullOrBlank()) palette.ink else palette.muted)
                 }
                 setPadding(0, ((if (title) 28 else 12) * density).toInt(), 0, 0)
             })

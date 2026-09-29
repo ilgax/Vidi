@@ -284,7 +284,6 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
         }
     }
 
-    val palette = LocalVidiPalette.current
     val alwaysOnState = rememberAlwaysOnState()
 
     fun launchDeviceAdminSetup() {
@@ -414,6 +413,47 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
         }
     }
 
+    StatusLayout(
+        isEnrolled = isEnrolled,
+        vpnConnected = vpnConnected,
+        dnsStatus = dnsStatus,
+        checks = checks,
+        deviceId = deviceId,
+        onNavigateToEnroll = onNavigateToEnroll,
+        onStartMonitoring = ::startMonitoring,
+        onFocusTap = {
+            // The dev portal is server-authorized; when a dev-role account
+            // blocks it for this device, the entry point is hidden and the
+            // server also rejects the auth calls.
+            if (!devPortalBlocked) {
+                val currentTime = System.currentTimeMillis()
+                tapCount = if (currentTime - lastTapTime < 500) tapCount + 1 else 1
+                lastTapTime = currentTime
+                if (tapCount >= 10) {
+                    tapCount = 0
+                    context.startActivity(Intent(context, DiagnosticActivity::class.java))
+                }
+            }
+        },
+    )
+}
+
+/**
+ * Stateless status layout. [StatusScreen] owns the permission state and
+ * launchers; this only renders it, so every state can be previewed.
+ */
+@Composable
+internal fun StatusLayout(
+    isEnrolled: Boolean,
+    vpnConnected: Boolean,
+    dnsStatus: String?,
+    checks: List<ProtectionCheck>,
+    deviceId: String?,
+    onNavigateToEnroll: () -> Unit,
+    onStartMonitoring: () -> Unit,
+    onFocusTap: () -> Unit,
+) {
+    val palette = LocalVidiPalette.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -452,20 +492,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
             }
             Spacer(Modifier.height(24.dp))
             Reveal(180) {
-                FocusCard(onTap = {
-                    // The dev portal is server-authorized; when a dev-role
-                    // account blocks it for this device, the entry point is
-                    // hidden and the server also rejects the auth calls.
-                    if (!devPortalBlocked) {
-                        val currentTime = System.currentTimeMillis()
-                        tapCount = if (currentTime - lastTapTime < 500) tapCount + 1 else 1
-                        lastTapTime = currentTime
-                        if (tapCount >= 10) {
-                            tapCount = 0
-                            context.startActivity(Intent(context, DiagnosticActivity::class.java))
-                        }
-                    }
-                })
+                FocusCard(onTap = onFocusTap)
             }
         } else {
             val issues = checks.filterNot { it.healthy }
@@ -509,11 +536,11 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                 }
             }
 
-            if (shouldShowMonitoringAction(isEnrolled, vpnConnected)) {
+            if (shouldShowMonitoringAction(true, vpnConnected)) {
                 Spacer(Modifier.height(22.dp))
                 Reveal(100) {
                     Button(
-                        onClick = ::startMonitoring,
+                        onClick = onStartMonitoring,
                         modifier = Modifier.fillMaxWidth().height(58.dp),
                     ) {
                         Text(stringResource(R.string.enable_monitoring_vpn), style = MaterialTheme.typography.titleMedium)
@@ -525,17 +552,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
             Reveal(160) { ChecksCard(checks) }
             Spacer(Modifier.height(22.dp))
             Reveal(220) {
-                FocusCard(onTap = {
-                    if (!devPortalBlocked) {
-                        val currentTime = System.currentTimeMillis()
-                        tapCount = if (currentTime - lastTapTime < 500) tapCount + 1 else 1
-                        lastTapTime = currentTime
-                        if (tapCount >= 10) {
-                            tapCount = 0
-                            context.startActivity(Intent(context, DiagnosticActivity::class.java))
-                        }
-                    }
-                })
+                FocusCard(onTap = onFocusTap)
             }
         }
 
@@ -621,10 +638,10 @@ private fun ChecksCard(checks: List<ProtectionCheck>) {
             )
             Spacer(Modifier.height(8.dp))
             issues.forEach { CheckRow(it) }
-            if (showReady || issues.isEmpty()) {
+            if (showReady) {
                 ready.forEach { CheckRow(it) }
             }
-            if (issues.isNotEmpty() && ready.isNotEmpty()) {
+            if (ready.isNotEmpty()) {
                 TextButton(onClick = { showReady = !showReady }, contentPadding = PaddingValues(0.dp)) {
                     Text(stringResource(if (showReady) R.string.checks_hide_ready else R.string.checks_show_all))
                 }
