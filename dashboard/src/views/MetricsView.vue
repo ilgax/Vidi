@@ -25,7 +25,7 @@
           </div>
           <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5">
             <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.dns.cache_stores') }}</p>
-            <p class="mt-1.5 text-3xl font-bold text-blue-600 dark:text-blue-400">{{ dns.cache_stores?.toLocaleString() ?? '—' }}</p>
+            <p class="mt-1.5 text-3xl font-bold text-brand-600 dark:text-blue-400">{{ dns.cache_stores?.toLocaleString() ?? '—' }}</p>
           </div>
           <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5">
             <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.dns.hit_rate') }}</p>
@@ -52,7 +52,7 @@
           </div>
           <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4">
             <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.backend.students') }}</p>
-            <p class="mt-1.5 text-2xl font-bold text-blue-600 dark:text-blue-400">{{ backend.total_students.toLocaleString() }}</p>
+            <p class="mt-1.5 text-2xl font-bold text-brand-600 dark:text-blue-400">{{ backend.total_students.toLocaleString() }}</p>
           </div>
           <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4">
             <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.backend.teachers') }}</p>

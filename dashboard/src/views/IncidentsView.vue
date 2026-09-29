@@ -2,12 +2,11 @@
   <div class="incidents-page space-y-6">
     <header class="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <p class="eyebrow">{{ $t('console.monitor_and_respond') }}</p>
         <h2 class="page-title">
           {{ $t(system ? 'incidents.system' : 'incidents.title') }}
         </h2>
-        <p class="text-sm text-slate-500 mt-1">
-          {{ $t(system ? 'incidents.system_intro' : 'incidents.intro') }}
+        <p v-if="system" class="page-description">
+          {{ $t('incidents.system_intro') }}
         </p>
       </div>
       <button
@@ -183,7 +182,7 @@
     <div class="incident-list incident-list-separated">
       <IncidentRow v-for="i in items" :key="i.id" :incident="i" :system="system" :busy="busy" @open="open(i.id)" @acknowledge="acknowledge(i)" />
     </div>
-    <div class="flex justify-between">
+    <div v-if="offset > 0 || hasMore" class="flex justify-between">
       <button
         class="btn-secondary"
         :disabled="offset === 0 || loading"

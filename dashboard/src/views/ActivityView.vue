@@ -1,8 +1,7 @@
 <template>
-  <div class="space-y-4">
+  <div class="space-y-6">
     <header>
       <h1 class="page-title">{{ t('activity.title') }}</h1>
-      <p class="page-description">{{ t('activity.description') }}</p>
     </header>
     <UiTabs
       id="activity-tabs"

@@ -1,7 +1,7 @@
 <template>
   <div class="students-page space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-4">
-      <div><p class="eyebrow">{{ $t('console.people_and_devices') }}</p><h2 class="page-title">{{ $t('students.title') }}<span v-if="!loading" class="title-count">{{ students.length }}</span></h2><p class="page-description">{{ $t('console.students_description') }}</p></div>
+      <div><h2 class="page-title">{{ $t('students.title') }}<span v-if="!loading" class="title-count">{{ students.length }}</span></h2></div>
       <div class="flex gap-2">
         <button @click="openGroups" class="btn-secondary whitespace-nowrap">{{ groupCopy.manage }}</button>
         <button @click="showCreate = true" class="btn-primary whitespace-nowrap"><UiIcon name="plus" />{{ $t('console.add_student') }}</button>
@@ -28,41 +28,41 @@
       <div class="skeleton h-4 w-32 rounded-md"></div>
       <div v-for="i in 5" :key="i" class="skeleton h-12 w-full rounded-md shadow-sm"></div>
     </div>
-    <div v-else-if="students.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('students.empty.no_students') }}</div>
-    <div v-else-if="filtered.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ groupCopy.noMatch }}</div>
+    <div v-else-if="students.length === 0" class="text-sm text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 p-10 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('students.empty.no_students') }}</div>
+    <div v-else-if="filtered.length === 0" class="text-sm text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 p-10 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ groupCopy.noMatch }}</div>
 
     <template v-else>
-      <div class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
+      <div class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm">
         <table class="w-full text-sm text-left">
           <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
             <tr>
-              <th class="px-5 py-3">{{ $t('students.columns.name') }}</th>
-              <th v-if="isDev" class="px-5 py-3">{{ ownerCopy.owner }}</th>
-              <th class="px-5 py-3">{{ groupCopy.groups }}</th>
-              <th class="px-5 py-3 w-32">{{ $t('students.columns.status') }}</th>
-              <th class="px-5 py-3 text-right w-24">{{ $t('students.columns.actions') }}</th>
+              <th class="px-6 py-4">{{ $t('students.columns.name') }}</th>
+              <th v-if="isDev" class="px-6 py-4">{{ ownerCopy.owner }}</th>
+              <th class="hidden px-6 py-4 sm:table-cell">{{ groupCopy.groups }}</th>
+              <th class="px-6 py-4 w-32">{{ $t('students.columns.status') }}</th>
+              <th class="px-6 py-4 text-right w-24"><span class="sr-only">{{ $t('students.columns.actions') }}</span></th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
-            <tr v-for="s in paged" :key="s.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-              <td class="px-5 py-3">
+            <tr v-for="s in paged" :key="s.id" class=" hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+              <td class="px-6 py-4">
                 <RouterLink :to="`/students/${s.id}`" class="student-name-link">
                   <span class="student-avatar">{{ displayName(s).split(' ').map(part => part[0]).slice(0, 2).join('') }}</span>{{ displayName(s) }}
                 </RouterLink>
               </td>
-              <td v-if="isDev" class="px-5 py-3">{{ ownerName(s.created_by) }}</td>
-              <td class="px-5 py-3">
+              <td v-if="isDev" class="px-6 py-4">{{ ownerName(s.created_by) }}</td>
+              <td class="hidden px-6 py-4 sm:table-cell">
                 <div v-if="groupsForStudent(s.id).length" class="flex flex-wrap gap-1.5">
                   <span v-for="group in groupsForStudent(s.id)" :key="group.id" class="badge-gray">{{ group.name }}</span>
                 </div>
                 <span v-else class="text-xs text-slate-400 dark:text-slate-500">{{ groupCopy.ungrouped }}</span>
               </td>
-              <td class="px-5 py-3">
+              <td class="px-6 py-4">
                 <span :class="s.is_active ? 'badge-green' : 'badge-gray'">
                   {{ s.is_active ? $t('students.status.active') : $t('students.status.inactive') }}
                 </span>
               </td>
-              <td class="px-5 py-3 text-right">
+              <td class="px-6 py-4 text-right">
                 <OverflowMenu :label="$t('refinement.actions_for', { name: displayName(s) })" :items="studentActions(s)" @select="action => action === 'purge' ? purgeStudent(s) : deleteStudent(s.id)" />
               </td>
             </tr>
@@ -70,11 +70,11 @@
         </table>
       </div>
 
-      <div v-if="filtered.length > PAGE_SIZE" class="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400 px-1 pt-2">
+      <div v-if="filtered.length > PAGE_SIZE" class="flex items-center justify-between text-sm text-slate-500 dark:text-slate-400 px-1 pt-2">
         <span>{{ $t('home.live.showing', { start: page * PAGE_SIZE + 1, end: Math.min((page + 1) * PAGE_SIZE, filtered.length), total: filtered.length }) }}</span>
         <div class="flex gap-2">
-          <button @click="page--" :disabled="page === 0" class="px-3 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-sm hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:pointer-events-none text-slate-700 dark:text-slate-300">{{ $t('btn.prev') }}</button>
-          <button @click="page++" :disabled="(page + 1) * PAGE_SIZE >= filtered.length" class="px-3 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-sm hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:pointer-events-none text-slate-700 dark:text-slate-300">{{ $t('btn.next') }}</button>
+          <button @click="page--" :disabled="page === 0" class="btn-secondary">{{ $t('btn.prev') }}</button>
+          <button @click="page++" :disabled="(page + 1) * PAGE_SIZE >= filtered.length" class="btn-secondary">{{ $t('btn.next') }}</button>
         </div>
       </div>
     </template>

@@ -54,10 +54,10 @@
     <div v-if="loading" class="space-y-3">
       <div v-for="i in 3" :key="i" class="skeleton h-28 w-full rounded-md"></div>
     </div>
-    <p v-else-if="targeting === 'student' && !studentId" class="rounded-md border border-dashed border-slate-300 p-6 text-center text-sm italic text-slate-500 dark:border-slate-700">
+    <p v-else-if="targeting === 'student' && !studentId" class="rounded-md border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500 dark:border-slate-700">
       {{ $t('blocks.apps.choose_scope') }}
     </p>
-    <p v-else-if="filteredApps.length === 0" class="rounded-md border border-slate-200 bg-white p-6 text-center text-sm italic text-slate-500 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    <p v-else-if="filteredApps.length === 0" class="rounded-md border border-slate-200 bg-white p-6 text-center text-sm text-slate-500 shadow-sm dark:border-slate-800 dark:bg-slate-900">
       {{ $t('blocks.apps.empty') }}
     </p>
     <section v-else class="space-y-3">

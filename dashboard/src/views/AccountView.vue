@@ -1,10 +1,10 @@
 <template>
-  <div class="max-w-lg space-y-6">
-    <div class="flex items-center justify-between gap-4"><h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('account.title') }}</h2><button type="button" class="btn-secondary" @click="logout"><UiIcon name="logout" />{{ $t('app.logout') }}</button></div>
+  <div class="max-w-2xl space-y-6">
+    <div class="flex items-center justify-between gap-4"><h2 class="page-title">{{ $t('account.title') }}</h2><button type="button" class="btn-secondary" @click="logout"><UiIcon name="logout" />{{ $t('app.logout') }}</button></div>
 
     <!-- Name & Password -->
     <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-6 space-y-5">
-      <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide border-b border-slate-100 dark:border-slate-800 pb-2">{{ $t('account.name_pass.title') }}</h3>
+      <h3 class="section-title">{{ $t('account.name_pass.title') }}</h3>
 
       <div class="grid grid-cols-2 gap-4 pt-1">
         <div>
@@ -68,7 +68,7 @@
 
     <!-- Language -->
     <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-6 space-y-5">
-      <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide border-b border-slate-100 dark:border-slate-800 pb-2">{{ $t('account.language.title') }}</h3>
+      <h3 class="section-title">{{ $t('account.language.title') }}</h3>
 
       <div class="pt-1">
         <p class="text-xs font-medium text-slate-600 dark:text-slate-400 leading-relaxed">{{ $t('account.language.description') }}</p>

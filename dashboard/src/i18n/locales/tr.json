@@ -31,15 +31,15 @@
     "student_details": "Öğrenci ayrıntıları",
     "workspace_at_a_glance": "BİR BAKIŞTA ÇALIŞMA ALANINIZ",
     "overview_description": "Cihazlarınızı, ağınızı ve dikkat gerektiren durumları bir arada görün.",
-    "manage_students": "Öğrencileri yönet",
-    "enroll_device": "Cihaz kaydet",
-    "student_directory": "Öğrenci listesini görüntüle",
-    "across_workspace": "Çalışma alanınızdaki cihazlar",
-    "open_attention": "Dikkat gerektirenleri aç",
-    "dns_queries": "DNS sorguları",
+    "manage_students": "Öğrenciler",
+    "enroll_device": "Cihaz ekle",
+    "student_directory": "Tüm öğrenciler",
+    "across_workspace": "Telefon ve tabletler",
+    "open_attention": "Neler bekliyor, görün",
+    "dns_queries": "Web istekleri",
     "priority_queue": "ÖNCELİKLİ DURUMLAR",
     "all_caught_up": "Her şey yolunda",
-    "review_alerts": "Uyarıları incele",
+    "review_alerts": "Tüm uyarılar",
     "people_and_devices": "KİŞİLER VE CİHAZLAR",
     "students_description": "Öğrencilerinizi yönetin, grupları düzenleyin ve cihazlarını inceleyin.",
     "monitor_and_respond": "İZLE VE MÜDAHALE ET",
@@ -52,13 +52,21 @@
     "connect_devices": "CİHAZLARI BAĞLA",
     "enrollment_description": "Güvenli kayıt kodları oluşturun ve cihazları çalışma alanınıza ekleyin.",
     "network_and_access": "AĞ VE ERİŞİM",
-    "controls_description": "Kategori politikaları, alan adı kuralları ve uygulama kontrolleriyle erişimi yönetin."
+    "controls_description": "Kategori politikaları, alan adı kuralları ve uygulama kontrolleriyle erişimi yönetin.",
+    "greeting_morning": "Günaydın",
+    "greeting_afternoon": "İyi günler",
+    "greeting_evening": "İyi akşamlar",
+    "greeting_morning_named": "Günaydın, {name}",
+    "greeting_afternoon_named": "İyi günler, {name}",
+    "greeting_evening_named": "İyi akşamlar, {name}",
+    "status_calm": "Her şey yolunda.",
+    "status_attention": "İlgilenmeniz gereken {count} konu var | İlgilenmeniz gereken {count} konu var"
   },
   "nav": {
     "home": "Ana Sayfa",
     "alerts": "Uyarılar",
     "students": "Öğrenciler",
-    "blocks": "Engellemeler",
+    "blocks": "Engelleme kuralları",
     "tokens": "Kayıt Kodları",
     "teachers": "Öğretmenler",
     "metrics": "Metrikler",
@@ -245,7 +253,7 @@
       "category_tooltip": "{category}: öğrenci başına {duration} ({percent})",
       "title": "Ekran süresi",
       "description": "Öğrenci başına ortalama günlük ekran süresi.",
-      "average": "öğrenci başına ort.",
+      "average": "öğrenci başına",
       "today": "bugün",
       "chart_label": "Öğrenci başına ortalama ekran süresi: {duration}",
       "loading": "Ekran süresi yükleniyor…",
@@ -274,20 +282,20 @@
     },
     "analytics": {
       "incomplete": "DNS toplamları eksik. Anlık görüntü yenileniyor…",
-      "title": "DNS etkinliği",
+      "title": "İnternet etkinliği",
       "description": "İzin verilen ve engellenen DNS sorguları.",
       "range_today": "Bugün",
       "range_7d": "7 Gün",
       "range_30d": "30 Gün",
       "range_label": "Aralık",
-      "queries": "sorgu",
+      "queries": "istek",
       "allowed": "İzin Verildi",
       "blocked": "Engellendi",
       "all": "Tümü",
       "breakdown": "Engel dağılımı",
       "breakdown_description": "Her engellenen sorgu bir kez; birincil kategori, manuel kural veya diğer meta veriler olarak sayılır.",
       "breakdown_chart_label": "Kategoriye göre engellenen DNS sorguları",
-      "top_domains": "En çok sorgulanan alan adları",
+      "top_domains": "En çok ziyaret edilen siteler",
       "top_domains_description": "En çok sorgulanan alan adları ve tüm sorgular içindeki payları.",
       "manual": "Manuel kural",
       "other": "Diğer",
@@ -300,26 +308,27 @@
       "all_apps": "Tüm uygulamalar",
       "percent": "Yüzde",
       "rank": "Sıra",
-      "percent_total": "Toplamdaki pay"
+      "percent_total": "Toplamdaki pay",
+      "visits": "Ziyaret"
     },
     "alerts": {
       "title": "Son Uyarılar",
       "view_all": "Tümünü görüntüle →"
     },
     "live": {
-      "title": "Canlı DNS Akışı",
+      "title": "Canlı gezinme",
       "streaming": "Akış Aktif",
       "paused": "Duraklatıldı",
       "btn_resume": "Devam Et",
       "btn_pause": "Duraklat",
       "btn_clear": "Temizle",
       "time": "Zaman",
-      "domain": "Alan Adı",
+      "domain": "Web sitesi",
       "student": "Öğrenci",
       "status": "Durum",
       "blocked": "Engellendi",
       "allowed": "İzin Verildi",
-      "waiting": "DNS sorguları bekleniyor…",
+      "waiting": "Yeni etkinlik bekleniyor…",
       "no_matches": "Bu filtre için eşleşme yok.",
       "showing": "{total} kayıttan {start} - {end} arası gösteriliyor"
     },
@@ -472,12 +481,12 @@
       "allow": "İzin ver"
     },
     "categories": {
-      "scope": "Politika kapsamı",
+      "scope": "Uygulanacak kişi",
       "global": "Tüm öğrenciler (genel)",
       "global_setting": "Öğretmen geneli ayarı",
       "global_value": "Genel",
       "developer_override": "Geliştirici ayarı: {mode}. Öğretmen ayarlarından önce uygulanır.",
-      "help": "Kategoriler DNS tabanlıdır ve yalnızca Vidi DNS koruması etkinken uygulanır. Tüm kategoriler varsayılan olarak kapalıdır.",
+      "help": "Bir kategoriyi açtığınızda bu siteler öğrencilerin cihazlarında engellenir.",
       "dataset": "Veri kümesi {version} · revizyon {revision}",
       "domains": "alan adı",
       "err_load": "Kategori politikaları yüklenemedi.",
@@ -614,8 +623,8 @@
       "unenroll": "Kaydı Sil"
     },
     "schedules": {
-      "title": "İzleme Programları",
-      "add": "+ Program Ekle",
+      "title": "İzleme programı",
+      "add": "Program ekle",
       "empty": "Ayarlanmış program yok. İzleme her zaman aktif.",
       "delete": "Programı sil",
       "modal": {
@@ -1033,7 +1042,7 @@
   "tokens": {
     "detail": {
       "title": "Kayıt Kodu",
-      "view": "QR / bağlantı",
+      "view": "QR kodunu göster",
       "breadcrumbs": "Gezinti yolu",
       "success": "Cihaz başarıyla kaydedildi",
       "success_help": "Bu kayıt kodu cihazı kaydetmek için kullanıldı.",
@@ -1058,7 +1067,7 @@
       "refresh": "Durumu yenile"
     },
     "title": "Cihaz kaydı",
-    "issue_btn": "Cihaz kaydet",
+    "issue_btn": "Cihaz ekle",
     "filter_all": "Tüm Durumlar",
     "status": {
       "active": "Aktif",
@@ -1079,10 +1088,10 @@
       "issue": {
         "title": "Kayıt Kodu Oluştur",
         "student": "Öğrenci",
-        "select_student": "— öğrenci seç —",
-        "expires_in": "Geçerlilik Süresi (Dakika)",
+        "select_student": "Öğrenci seçin",
+        "expires_in": "Kodun geçerlilik süresi (dakika)",
         "btn_issuing": "Oluşturuluyor…",
-        "btn_issue": "Kayıt Kodu Oluştur"
+        "btn_issue": "Kod oluştur"
       }
     },
     "script": {

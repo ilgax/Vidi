@@ -22,7 +22,7 @@
           <p>{{ detail.incident.app_compliance.bundle_id }}</p>
           <IOSAppRemediationStatus v-if="detail.incident.app_compliance.remediation" :remediation="detail.incident.app_compliance.remediation" :device-id="detail.incident.device_id" @retried="load" />
           <p v-if="detail.incident.app_compliance.resolution_reason">{{ $t('compliance.reasons.' + detail.incident.app_compliance.resolution_reason) }}</p>
-          <RouterLink v-if="detail.incident.device_id" class="text-blue-600" :to="'/devices/' + detail.incident.device_id + '#app-compliance'">{{ $t('compliance.title') }}</RouterLink>
+          <RouterLink v-if="detail.incident.device_id" class="text-brand-600 dark:text-brand-300" :to="'/devices/' + detail.incident.device_id + '#app-compliance'">{{ $t('compliance.title') }}</RouterLink>
         </div>
         <dl
           v-if="detail.incident.interval"
@@ -73,7 +73,7 @@
           <ul class="space-y-2 text-sm">
             <li v-for="a in detail.affected" :key="a.device_id">
               <RouterLink
-                class="text-blue-600"
+                class="text-brand-600 dark:text-brand-300"
                 :to="`/students/${a.student_id}`"
                 >{{ a.student_name }}</RouterLink
               >

@@ -19,7 +19,7 @@
         >
         <span
           v-if="screenTimeRefreshing"
-          class="text-xs font-medium text-blue-600 dark:text-blue-400"
+          class="text-xs font-medium text-brand-600 dark:text-blue-400"
           >· {{ $t('device_detail.screen_time.refreshing') }}</span
         >
       </div>
@@ -224,7 +224,7 @@
             </p>
           </div>
         </div>
-        <p v-else class="text-sm italic text-slate-500 dark:text-slate-400">
+        <p v-else class="text-sm text-slate-500 dark:text-slate-400">
           {{ $t('device_detail.screen_time.no_usage') }}
         </p>
       </div>
@@ -236,7 +236,7 @@
       </p>
       <p
         v-else-if="!screenTime?.pending_request"
-        class="text-sm italic text-slate-500 dark:text-slate-400"
+        class="text-sm text-slate-500 dark:text-slate-400"
       >
         {{ $t('device_detail.screen_time.empty') }}
       </p>

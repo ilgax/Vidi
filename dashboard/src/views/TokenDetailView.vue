@@ -4,7 +4,7 @@
       <RouterLink to="/students" class="font-medium text-slate-500 dark:text-slate-400 hover:underline">{{ $t('student_detail.breadcrumbs.students') }}</RouterLink>
       <template v-if="token">
         <span class="text-slate-300 dark:text-slate-600">/</span>
-        <RouterLink :to="`/students/${token.student_id}`" class="font-medium text-blue-600 dark:text-blue-400 hover:underline">{{ studentName }}</RouterLink>
+        <RouterLink :to="`/students/${token.student_id}`" class="font-medium text-brand-600 dark:text-brand-300 hover:underline">{{ studentName }}</RouterLink>
       </template>
       <span class="text-slate-300 dark:text-slate-600">/</span>
       <span class="font-semibold text-slate-900 dark:text-slate-100">{{ $t('tokens.detail.title') }}</span>
@@ -41,7 +41,7 @@
         <h3 class="font-semibold text-slate-900 dark:text-white">{{ $t('tokens.detail.success') }}</h3>
         <p class="text-sm text-slate-500 dark:text-slate-400">{{ $t('tokens.detail.success_help') }}</p>
         <template v-if="token.device_id">
-          <RouterLink :to="`/devices/${token.device_id}`" class="block text-sm font-mono text-blue-600 dark:text-blue-400 hover:underline break-all">{{ token.device_id }}</RouterLink>
+          <RouterLink :to="`/devices/${token.device_id}`" class="block text-sm font-mono text-brand-600 dark:text-brand-300 hover:underline break-all">{{ token.device_id }}</RouterLink>
           <RouterLink :to="`/devices/${token.device_id}`" class="btn-primary inline-flex">{{ $t('tokens.detail.open_device') }}</RouterLink>
         </template>
         <RouterLink v-else :to="`/students/${token.student_id}`" class="btn-secondary inline-flex">{{ $t('tokens.detail.back_student') }}</RouterLink>
@@ -61,7 +61,7 @@
         </div>
         <div v-if="token.target_platform !== 'android'" class="space-y-2">
           <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('tokens.detail.link') }}</p>
-          <a :href="enrollmentLink" class="block text-sm text-blue-600 dark:text-blue-400 break-all hover:underline">{{ enrollmentLink }}</a>
+          <a :href="enrollmentLink" class="block text-sm text-brand-600 dark:text-blue-400 break-all hover:underline">{{ enrollmentLink }}</a>
           <button class="btn-secondary" @click="copy(enrollmentLink)">{{ $t('tokens.detail.copy_link') }}</button>
         </div>
         <div class="space-y-2">
@@ -74,7 +74,7 @@
       <dl class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm p-5 grid sm:grid-cols-2 gap-4 text-sm">
         <div>
           <dt class="text-slate-500 dark:text-slate-400">{{ $t('tokens.columns.student') }}</dt>
-          <dd><RouterLink :to="`/students/${token.student_id}`" class="text-blue-600 dark:text-blue-400 hover:underline">{{ studentName }}</RouterLink></dd>
+          <dd><RouterLink :to="`/students/${token.student_id}`" class="text-brand-600 dark:text-brand-300 hover:underline">{{ studentName }}</RouterLink></dd>
         </div>
         <div><dt class="text-slate-500 dark:text-slate-400">{{ $t('tokens.columns.expires') }}</dt><dd class="text-slate-900 dark:text-slate-100">{{ fmtDate(token.expires_at) }}</dd></div>
         <div v-if="token.used_at"><dt class="text-slate-500 dark:text-slate-400">{{ $t('tokens.detail.used_at') }}</dt><dd class="text-slate-900 dark:text-slate-100">{{ fmtDate(token.used_at) }}</dd></div>
