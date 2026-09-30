@@ -8,22 +8,26 @@ import (
 // Authenticated Android enforcement evidence, independent of FCM delivery.
 // Desired revision is the existing device.lock_revision; applied is device-local.
 type SecureLockHealth struct {
-	AppliedRevision             int64 `json:"applied_revision"`
-	Active                      bool  `json:"active"`
-	DeviceAdminActive           bool  `json:"device_admin_active"`
-	SecureCredential            bool  `json:"secure_credential"`
-	AccessibilityEnabled        bool  `json:"accessibility_enabled"`
-	AccessibilityConnected      bool  `json:"accessibility_connected"`
-	AccessibilityOverlayActive  bool  `json:"accessibility_overlay_active"`
-	ApplicationOverlayAvailable bool  `json:"application_overlay_available"`
-	ApplicationOverlayActive    bool  `json:"application_overlay_active"`
-	KeyguardLocked              bool  `json:"keyguard_locked"`
-	SystemLockSucceeded         bool  `json:"system_lock_succeeded"`
+	LocalOverrideRevision       *int64 `json:"local_override_revision,omitempty"`
+	AppliedRevision             int64  `json:"applied_revision"`
+	Active                      bool   `json:"active"`
+	DeviceAdminActive           bool   `json:"device_admin_active"`
+	SecureCredential            bool   `json:"secure_credential"`
+	AccessibilityEnabled        bool   `json:"accessibility_enabled"`
+	AccessibilityConnected      bool   `json:"accessibility_connected"`
+	AccessibilityOverlayActive  bool   `json:"accessibility_overlay_active"`
+	ApplicationOverlayAvailable bool   `json:"application_overlay_available"`
+	ApplicationOverlayActive    bool   `json:"application_overlay_active"`
+	KeyguardLocked              bool   `json:"keyguard_locked"`
+	SystemLockSucceeded         bool   `json:"system_lock_succeeded"`
 }
 
 func (h *SecureLockHealth) normalize() error {
 	if h == nil {
 		return nil
+	}
+	if h.LocalOverrideRevision != nil && (*h.LocalOverrideRevision < 0 || *h.LocalOverrideRevision > h.AppliedRevision) {
+		return fmt.Errorf("invalid local override revision")
 	}
 	if h.AppliedRevision < 0 || (h.AccessibilityOverlayActive && h.ApplicationOverlayActive) {
 		return fmt.Errorf("invalid Secure Lock enforcement health")

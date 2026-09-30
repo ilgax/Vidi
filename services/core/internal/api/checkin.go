@@ -16,15 +16,16 @@ import (
 )
 
 type CheckinRequest struct {
-	OsVersion              string            `json:"os_version"`
-	Model                  string            `json:"model"`
-	Name                   string            `json:"name"`
-	PushToken              string            `json:"push_token"`
-	ProtectionHealth       *ProtectionHealth `json:"protection_health"`
-	AndroidUserState       *string           `json:"android_user_state"`
-	UserSwitchEvents       []UserSwitchEvent `json:"user_switch_events"`
-	UserSwitchDroppedCount *int64            `json:"user_switch_dropped_count"`
-	AppBlockAttempts       []AppBlockAttempt `json:"app_block_attempts"`
+	OsVersion              string                   `json:"os_version"`
+	Model                  string                   `json:"model"`
+	Name                   string                   `json:"name"`
+	PushToken              string                   `json:"push_token"`
+	ProtectionHealth       *ProtectionHealth        `json:"protection_health"`
+	AndroidUserState       *string                  `json:"android_user_state"`
+	UserSwitchEvents       []UserSwitchEvent        `json:"user_switch_events"`
+	UserSwitchDroppedCount *int64                   `json:"user_switch_dropped_count"`
+	AppBlockAttempts       []AppBlockAttempt        `json:"app_block_attempts"`
+	LocalLockOverrides     []LocalLockOverrideEvent `json:"local_lock_overrides"`
 }
 
 type DesiredLockState struct {
@@ -132,6 +133,7 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 3. Optional side effects, only after the removal guard passed.
+	localOverrideAck := persistLocalLockOverrides(r.Context(), deviceID, req.LocalLockOverrides)
 	var appBlockAck *AppBlockAttemptAck
 	if len(req.AppBlockAttempts) > 0 {
 		ack, persistErr := persistAppBlockAttempts(r.Context(), deviceID, req.AppBlockAttempts, now.UTC())
@@ -268,7 +270,15 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		"dev_portal_blocked": devPortalBlocked,
 		"server_time":        now.UTC().Format(time.RFC3339Nano),
 	}
+	if len(req.LocalLockOverrides) > 0 {
+		data["local_lock_override_ack"] = localOverrideAck
+	}
 	if mediaGeneration != uuid.Nil {
+		if authorization, err := localLockAuthorization(r.Context(), deviceID, mediaGeneration); err == nil {
+			data["local_lock_authorization"] = authorization
+		} else {
+			slog.Warn("checkin: local lock authorization unavailable", "device_id", deviceID)
+		}
 		// Lets already-enrolled clients learn the server enrollment generation
 		// after an upgrade without re-enrolling. Older clients ignore it.
 		data["media_enrollment_generation"] = mediaGeneration.String()

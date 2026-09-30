@@ -94,7 +94,7 @@ class LockActivity : ComponentActivity() {
                 expiryJob?.cancel()
                 expiryJob = null
 
-                if (lockState.lockedUntil == null) {
+                if (!lockState.effectiveLocked) {
                     LockNotification.cancel(this@LockActivity)
                     releaseLockScreen()
                     return@collect

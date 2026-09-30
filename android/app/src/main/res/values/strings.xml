@@ -152,4 +152,9 @@
     <string name="checks_show_all">Tüm kontrolleri göster</string>
     <string name="checks_hide_ready">Hazır kontrolleri gizle</string>
     <string name="check_ready">Hazır</string>
+    <string name="security_key_override_title">Security key override</string>
+    <string name="security_key_override_description">Connect your registered Vidi security key to override the current device lock.</string>
+    <string name="security_key_override_use">Use security key</string>
+    <string name="security_key_override_cancel">Cancel</string>
+    <string name="security_key_override_failed">Security key couldn\'t be verified.</string>
 </resources>

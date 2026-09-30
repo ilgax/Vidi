@@ -54,7 +54,7 @@ internal class LockStateReconciler(private val store: DeviceStore) {
                     LockReconcileStatus.UNCHANGED
             },
             applied = effectiveState != null,
-            locked = effectiveState?.lockedUntil != null,
+            locked = effectiveState?.effectiveLocked == true,
             until = effectiveState?.lockedUntil,
             message = effectiveState?.message,
             imageUrl = effectiveState?.imageUrl,

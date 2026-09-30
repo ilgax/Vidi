@@ -376,7 +376,7 @@ jobs:
           python3 ../../scripts/tests/operations-health-projection.py "$VIDI_TEST_OPERATIONS_HEALTH_REPORT"
           go test -race -tags=integration ./internal/api -run '^TestRelay' -count=1
           go test -race -tags=integration ./internal/api -run '^Test(WSSubscriptionsPostgres|OwnershipGate|QueuedWebsocketPayload)' -count=1
-          go test -tags=integration ./internal/api -run '^Test(RelayPostgres|IOSDNSPostgres|OverviewUsagePostgres|OverviewScreenTimePostgres|WSSubscriptionsPostgres|IncidentsPostgres|RunnerMaintenanceMissingPersistenceAndRecovery|RunnerHealthV2PayloadPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres|AppAccessPostgres|MediaActivityPostgres|OwnershipGate|QueuedWebsocketPayload|TeacherDeviceListEnrichesIOS|TransferredAccessIncidents)' -count=1
+          go test -tags=integration ./internal/api -run '^Test(RelayPostgres|IOSDNSPostgres|OverviewUsagePostgres|OverviewScreenTimePostgres|WSSubscriptionsPostgres|IncidentsPostgres|RunnerMaintenanceMissingPersistenceAndRecovery|RunnerHealthV2PayloadPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres|AppAccessPostgres|MediaActivityPostgres|SecureLockOverridePostgres|OwnershipGate|QueuedWebsocketPayload|TeacherDeviceListEnrichesIOS|TransferredAccessIncidents)' -count=1
           go test -tags=integration ./internal/db -run '^Test(IOSComplianceMigration|NativeRetirementMigration|BackgroundWorkMigration)Postgres$' -count=1
       - name: Vet Core
         run: go vet ./...

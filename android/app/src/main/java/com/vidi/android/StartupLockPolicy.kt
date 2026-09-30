@@ -13,7 +13,7 @@ internal fun startupLockAction(
     lockState: StoredLockState,
     now: ZonedDateTime,
 ): StartupLockAction {
-    return if (lockState.lockedUntil == null) StartupLockAction.NONE else StartupLockAction.SHOW
+    return if (!lockState.effectiveLocked) StartupLockAction.NONE else StartupLockAction.SHOW
 }
 
 internal fun startupLockCleanupRevision(
