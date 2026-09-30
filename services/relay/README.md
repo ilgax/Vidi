@@ -49,5 +49,4 @@ go vet ./...
 ```
 
 Protocol tests bind only ephemeral loopback ports and use ephemeral test
-certificates. See [architecture and lifecycle](../../docs/ios-network-relay.md)
-and [verification record](../../docs/ios-network-relay-verification.md).
+certificates. See [architecture and lifecycle](../../docs/ios-network-relay.md).
