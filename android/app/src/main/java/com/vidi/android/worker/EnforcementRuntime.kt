@@ -68,9 +68,9 @@ internal class EnforcementRuntime private constructor(private val context: Conte
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val deadlineTask = Runnable { deadlineAt = null; enforcer.reconcile(); publishLockHealth(); validateOverrideActivity() }
     private var deadlineAt: Long? = null
-    private var overrideToken: String? = null
+    @Volatile private var overrideToken: String? = null
     private var overrideLease: LocalOverrideLease? = null
-    private var overrideActivity: SecurityKeyOverrideActivity? = null
+    @Volatile private var overrideActivity: SecurityKeyOverrideActivity? = null
     private var overrideSurface = SecureLockSurface.NONE
 
     private val overlay by lazy { SecureLockSurfaceHost.overlay(context) }
@@ -215,7 +215,10 @@ internal class EnforcementRuntime private constructor(private val context: Conte
     private fun launchLocalOverride() {
         val token = java.util.UUID.randomUUID().toString()
         overrideToken = token
-        overrideLease = LocalOverrideLease(enforcer.ceremonyExpiresAt() ?: SystemClock.elapsedRealtime(), SystemClock::elapsedRealtime)
+        overrideLease = LocalOverrideLease(
+            enforcer.ceremonyExpiresAt() ?: SystemClock.elapsedRealtime(), SystemClock::elapsedRealtime,
+            contained = { overrideToken == token && overrideActivity?.contained() == true },
+        )
         overrideSurface = enforcer.surface
         runCatching {
             context.startActivity(Intent(context, SecurityKeyOverrideActivity::class.java)

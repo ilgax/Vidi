@@ -34,8 +34,8 @@ import kotlinx.coroutines.launch
 class SecurityKeyOverrideActivity : ComponentActivity() {
     private var token = ""
     private var revision: Long? = null
-    private var started = false
-    private var drawn = false
+    @Volatile private var started = false
+    @Volatile private var drawn = false
     private var busy by mutableStateOf(false)
     private var ready by mutableStateOf(false)
     private val runtime get() = EnforcementRuntime.existing()

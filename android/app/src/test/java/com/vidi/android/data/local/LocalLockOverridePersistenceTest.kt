@@ -41,7 +41,7 @@ class LocalLockOverridePersistenceTest {
         override fun invalidateOverride() { state = state?.copy(overrideRevision = null, enrollmentBinding = null) }
         override fun clearForAuthoritativeUnenrollment() { state = null }
     }
-    private fun lease() = LocalOverrideLease(Long.MAX_VALUE) { 0L }
+    private fun lease() = LocalOverrideLease(Long.MAX_VALUE, { 0L }, { true })
     private val identity = EnrollmentIdentity("signed-device", "generation-a")
     private val key = LocalLockVerifier("registered-reference", "credential", "public-key", -7,
         "vidi.example", listOf("android:apk-key-hash:release"), "developer-handle")
@@ -98,8 +98,18 @@ class LocalLockOverridePersistenceTest {
     @Test fun elapsedDeadlineFailsClosedEvenBeforeHandlerCallbackRuns() = runBlocking {
         val memory = Memory(); val marker = Marker(); val store = prepare(memory, marker)
         var now = 100L
-        val lease = LocalOverrideLease(200L) { now }
+        val lease = LocalOverrideLease(200L, { now }, { true })
         now = 200L
+        assertFalse(store.overrideLocalLock(identity, 84, authorization, lease))
+        assertTrue(store.lockStateFlow.first().effectiveLocked)
+        assertTrue(store.pendingLocalOverrides().isEmpty())
+    }
+
+    @Test fun liveContainmentLossRejectsCommitBeforeExplicitRevocationCallback() = runBlocking {
+        val memory = Memory(); val marker = Marker(); val store = prepare(memory, marker)
+        var contained = true
+        val lease = LocalOverrideLease(Long.MAX_VALUE, { 0L }, { contained })
+        contained = false
         assertFalse(store.overrideLocalLock(identity, 84, authorization, lease))
         assertTrue(store.lockStateFlow.first().effectiveLocked)
         assertTrue(store.pendingLocalOverrides().isEmpty())
