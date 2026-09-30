@@ -126,6 +126,9 @@ func relayTLSFiles(root string) (string, string) {
 // The process is always the real dataplane: TLS, the H3/QUIC listener, policy
 // and telemetry workers, and authorization snapshots are required infrastructure.
 func startRelay(ctx context.Context, auth *dataplane.MTLSAuthenticator) (*dataplane.Server, func(), error) {
+	if auth == nil {
+		return nil, func() {}, errors.New("production mTLS adapter required")
+	}
 	workerCtx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	tracker := activity.New(2048, 16384, 32)
@@ -136,10 +139,6 @@ func startRelay(ctx context.Context, auth *dataplane.MTLSAuthenticator) (*datapl
 	cache := policycache.New(classifier)
 	tracker.PolicyState = cache.State
 	config := dataplane.DefaultConfig()
-	if auth == nil {
-		cancel()
-		return nil, func() {}, errors.New("production mTLS adapter required")
-	}
 	certificate, privateKey := relayTLSFiles("/run/relay-tls")
 	cert, err := tls.LoadX509KeyPair(certificate, privateKey)
 	if err != nil {
@@ -197,9 +196,7 @@ func startRelay(ctx context.Context, auth *dataplane.MTLSAuthenticator) (*datapl
 		done()
 		cancel()
 		workers.Wait()
-		if pool != nil {
-			pool.Close()
-		}
+		pool.Close()
 		if closer, ok := classifier.(interface{ Close() error }); ok {
 			_ = closer.Close()
 		}

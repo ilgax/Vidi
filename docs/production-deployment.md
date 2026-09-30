@@ -1,6 +1,6 @@
 # Production deployment
 
-For self-hosted CI hosts, see [Runner disk-pressure protection](runner-maintenance.md)
+For the CI runner hosts, see [Runner disk-pressure protection](runner-maintenance.md)
 for the standalone watchdog installation and optional `RUNNER_HEALTH_AUTH_KEY`.
 
 Vidi deploys only release tags. A `vX.Y.Z` tag builds the six GHCR images, then the GitHub `production` environment uploads a minimal deployment bundle and deploys the matching immutable image tags. It never pulls the TimescaleDB image during an application release.
@@ -103,6 +103,18 @@ ssh-keyscan -t ed25519 your-server.example | ssh-keygen -lf - -E sha256
 ```
 
 Do not omit the fingerprint: it prevents the CI job from accepting an unexpected SSH host.
+
+Set repository Actions variables `PRODUCTION_VIDI_URL` (canonical Vidi/API
+origin), `PRODUCTION_PANEL_URL` (alternate dashboard origin) and
+`PRODUCTION_MDM_URL`. `PRODUCTION_VIDI_URL` supplies the APK's
+`VIDI_API_BASE_URL`, which release builds require to be an explicit HTTPS origin;
+`PRODUCTION_PANEL_URL` is smoke-tested as the dashboard and must not redirect to
+the canonical host.
+
+The dashboard and its generated Firebase messaging worker share the
+`VITE_FIREBASE_*` build configuration, including `VITE_FIREBASE_VAPID_KEY`. Set
+the same-named repository Actions variables for releases. Incomplete
+configuration disables web messaging; it never falls back to another project.
 
 ## Release and rollback
 

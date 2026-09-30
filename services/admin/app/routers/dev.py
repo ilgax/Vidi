@@ -6,7 +6,7 @@ from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -226,13 +226,14 @@ class UserSummary(BaseModel):
 class TeacherCreate(BaseModel):
     name: str
     surname: str | None = None
-    password: str
+    # An empty password would create an account that logs in with no secret.
+    password: str = Field(min_length=1, max_length=1024)
 
 
 class TeacherUpdate(BaseModel):
     name: str | None = None
     surname: str | None = None
-    password: str | None = None
+    password: str | None = Field(default=None, min_length=1, max_length=1024)
     is_active: bool | None = None
 
 

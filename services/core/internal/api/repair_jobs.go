@@ -39,50 +39,6 @@ func deviceManagementRemoved(ctx context.Context, deviceID uuid.UUID) (bool, err
 	return removedAt != nil, nil
 }
 
-// createRepairJob opens a new fix-issue job for the device. Opening the page
-// never triggers MDM traffic; only an explicit Check Again / Fix Issue does.
-func createRepairJob(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, error) {
-	jobID := uuid.New()
-	_, err := dbForContext(ctx).Exec(ctx,
-		`INSERT INTO repair_jobs (id, device_id, status, created_at, updated_at)
-		 VALUES ($1, $2, $3, now(), now())`,
-		jobID, deviceID, RepairStatusRepairing,
-	)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("create repair job: %w", err)
-	}
-	if incidentsActive.Load() {
-		if err := RecordIncidentRepair(ctx, jobID, RepairStatusRepairing); err != nil {
-			slog.Warn("incident repair event failed", "err", err)
-		}
-	}
-	return jobID, nil
-}
-
-type repairJob struct {
-	ID           uuid.UUID
-	DeviceID     uuid.UUID
-	Status       string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-	CompletedAt  *time.Time
-	Result       string
-	ErrorMessage string
-}
-
-func loadRepairJob(ctx context.Context, jobID uuid.UUID) (repairJob, error) {
-	var job repairJob
-	err := dbForContext(ctx).QueryRow(ctx,
-		`SELECT id, device_id, status, created_at, updated_at, completed_at, result, error_message
-		 FROM repair_jobs WHERE id = $1`, jobID,
-	).Scan(&job.ID, &job.DeviceID, &job.Status, &job.CreatedAt, &job.UpdatedAt,
-		&job.CompletedAt, &job.Result, &job.ErrorMessage)
-	if err != nil {
-		return job, err
-	}
-	return job, nil
-}
-
 func updateRepairJob(ctx context.Context, jobID uuid.UUID, status string, result string) error {
 	_, err := dbForContext(ctx).Exec(ctx,
 		`UPDATE repair_jobs
@@ -106,62 +62,6 @@ func isTerminalRepairStatus(status string) bool {
 		return true
 	}
 	return false
-}
-
-// runRepairWorkflow drives a fresh repair job to a terminal state:
-//  1. Request ProfileList.
-//  2. Request minimal DeviceInformation if cached inventory is stale.
-//  3. Wait asynchronously for acknowledgements; each ack re-enters this
-//     function through the webhook follow-up.
-//  4. Compare actual against desired profile state, reinstall when missing or
-//     outdated, then re-check.
-//
-// The function returns immediately; the job column is updated as commands
-// come back so the page can poll progress and then stop after a timeout.
-func runRepairWorkflow(ctx context.Context, jobID uuid.UUID, deviceID uuid.UUID) error {
-	removed, err := deviceManagementRemoved(ctx, deviceID)
-	if err != nil {
-		_ = updateRepairJob(ctx, jobID, RepairStatusError, "device status unavailable")
-		return err
-	}
-	if removed {
-		return updateRepairJob(ctx, jobID, RepairStatusManagementRemoved, "management was removed")
-	}
-	enrollmentID, err := enrollmentIDForDevice(ctx, deviceID)
-	if err != nil {
-		_ = updateRepairJob(ctx, jobID, RepairStatusError, "enrollment id unavailable")
-		return err
-	}
-
-	// Step 1: always ask for the profile list first.
-	if _, err := enqueueCommand(ctx, deviceID, enrollmentID,
-		ProfileListCommandPlist(), CommandPurposeProfileList, "",
-	); err != nil {
-		if err == errCommandDuplicatePending {
-			// Already in flight; the webhook follow-up will pick it up.
-		} else {
-			_ = updateRepairJob(ctx, jobID, RepairStatusError, "MDM command failed")
-			return err
-		}
-	}
-
-	// Step 2: refresh inventory only when stale — never poll it.
-	stale, err := inventoryIsStale(ctx, deviceID)
-	if err != nil {
-		_ = updateRepairJob(ctx, jobID, RepairStatusError, "inventory check failed")
-		return err
-	}
-	if stale {
-		if _, err := enqueueCommand(ctx, deviceID, enrollmentID,
-			DeviceInformationCommandPlist(), CommandPurposeDeviceInformation, "",
-		); err != nil && err != errCommandDuplicatePending {
-			_ = updateRepairJob(ctx, jobID, RepairStatusError, "inventory refresh failed")
-			return err
-		}
-	}
-
-	_ = updateRepairJob(ctx, jobID, RepairStatusRepairing, "")
-	return nil
 }
 
 // reconcileRepairJob re-evaluates the job after a ProfileList acknowledgement.

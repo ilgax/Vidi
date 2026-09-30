@@ -1,4 +1,4 @@
-# Vidi DNS v2: architecture and rollout
+# DNS v2
 
 ## Boundaries
 
@@ -184,58 +184,3 @@ of enrolled device exists. A runtime default change cannot rewrite issued tokens
 The DNS hostname is independent of MDM and can later expose TLS on 853 while DoH
 continues on 443. URL credentials are HTTP-specific: DoT needs a separately reviewed
 authentication/attribution mechanism. This change does not open port 853 or ship DoT.
-
-## Validation recorded for this change
-
-Local verification on 2026-09-15 used isolated PostgreSQL 16 and TimescaleDB PG16
-containers; it did not connect to or deploy production.
-
-| Check | Result |
-| --- | --- |
-| Core `go test ./...` | All 8 packages passed |
-| Core `go test -tags=integration ./...` with test PostgreSQL | All 8 packages passed |
-| Core `TestIOSDNSPostgresPlatformSnapshotsAndDeviceReceipt` | Passed; eight concurrent downloads, identical identity and URL, verifier transfer, rotation, removal, legacy compatibility |
-| DNS `go test ./...` | All 3 packages passed |
-| DNS `go test -tags=integration -run '^TestURLCredentialPostgres$' .` | Passed; actual hash verification, shared active-device check, rotation and removal |
-| DNS `go test -race -run '^TestURLCredential' .` | Passed |
-| Admin `pytest tests -q` with test PostgreSQL | 456 passed, 8 initially skipped transfer-probe cases |
-| Admin targeted transfer/config/deployment run with compiled Core probe | 68 passed, including all 8 previously skipped transfer cases |
-| Admin final DNS/config/snapshot/deployment selection | 94 passed |
-| New DNS v2 migration replay test | 1 passed; upgrade/downgrade/upgrade, legacy receipt unchanged, hash length and Blackbox URL constraints |
-| Fresh TimescaleDB `alembic upgrade head`, v2 downgrade, re-upgrade | All passed through `f7a8b9c0d1e2` |
-| Dashboard `npm run build` | 375 tests passed; service-worker syntax, Vue type checking and production build passed |
-| Operations `pytest services/operations/tests -q` | 466 passed; 9 opt-in or host-dependent acceptance cases skipped |
-| Deployment/release/proxy scripts selection | 56 passed |
-| Final real-nginx TLS and redaction test | 1 passed; DNS has no CertificateRequest, MDM retains it; malformed paths and upstream errors redact credentials and GET wire data |
-| Formatting/lint | Repository Go formatting and Python Ruff formatting applied; Core/DNS golangci-lint reported 0 issues; Admin Ruff and mypy (65 source files), actionlint and `git diff --check` passed |
-
-Local nginx was Ubuntu 1.24; the live test omits the newer `http2 on` directive
-when testing that version. It exercises the production routing, TLS and log
-configuration. Production's pinned nginx image still needs the external rollout
-check. Local golangci-lint used `GOFLAGS=-buildvcs=false` to avoid worktree VCS
-stamping errors; this does not change application builds.
-
-Physical Safari/native resolution, Wi-Fi roaming, and captive-portal login on an
-iPad are **not yet verified**. Public DNS records, public TLS coverage and an
-external request against the production hostname are **not provisioned or tested
-by this PR**. Keep the activation gate off until the rollout checks above pass.
-
-## PR #45 audit verification
-
-The audit update scopes nginx logging, caches successful URL authentication for
-20 seconds, samples last-use writes in memory, applies a shared-NAT source limit
-before database access, and separates claims from authenticated device IDs.
-Normal successful queries emit one proxy and one DNS success event.
-
-Verification on the updated branch:
-
-- Core `go test ./...` and PostgreSQL `go test -tags=integration ./...`: all 8 packages passed in each run.
-- DNS `go test ./...`: all 3 packages passed; `go test -race -run '^TestURLCredential' .` and PostgreSQL credential lifecycle test passed.
-- Admin full PostgreSQL suite with compiled Core transfer probe: 466 passed, including migration replay and Blackbox; focused DNS/deployment/proxy contracts: 66 passed.
-- Operations: 468 passed, 9 opt-in/host-dependent skips.
-- Deployment/release/live-proxy contracts: 56 passed. Final static/live nginx selection: 7 passed.
-- Dashboard `npm run build`: 375 tests, type checking, service-worker syntax and production build passed.
-- Go and changed Python formatting applied; DNS lint, changed Python Ruff checks and diff whitespace checks passed.
-
-These are local automated results, not physical-iPad, captive-portal or public
-hostname acceptance. The production gate and rollout order above remain unchanged.

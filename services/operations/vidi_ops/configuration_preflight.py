@@ -79,14 +79,14 @@ def validate_resolved(config, changes):
         for owner in CATALOG[key].owners:
             if services[owner].get("environment", {}).get(key) != value:
                 raise ValueError("Compose overrides a requested value")
-    # Admin derives Istanbul for TR while Core's policy clock defaults to UTC.
-    # An explicit matching timezone prevents a silent cross-service disagreement.
+    # Admin derives Istanbul for TR and Core's school clock defaults to Istanbul.
+    # A matching timezone prevents a silent cross-service disagreement.
     admin = services["admin"].get("environment", {})
     core = services["core"].get("environment", {})
     zone = admin.get("SCHOOL_TIMEZONE") or (
         "Europe/Istanbul" if admin.get("EXPECTED_COUNTRY", "TR") == "TR" else ""
     )
-    if not zone or zone != (core.get("SCHOOL_TIMEZONE") or "UTC"):
+    if not zone or zone != (core.get("SCHOOL_TIMEZONE") or "Europe/Istanbul"):
         raise ValueError("Admin and Core school timezones must match")
     for service in COMMANDS:
         if services[service].get("entrypoint") or services[service].get("command"):

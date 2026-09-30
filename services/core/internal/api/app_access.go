@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strconv"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/google/uuid"
 
 	"core/internal/fcm"
-	"core/internal/security"
 )
 
 const accessRequestTTL = 30 * time.Minute
@@ -278,7 +276,7 @@ func accessError(w http.ResponseWriter, err error) {
 	http.Error(w, http.StatusText(code), code)
 }
 func authenticatedAccessDevice(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
-	id, err := security.VerifyDeviceToken(r.Header.Get("X-Device-ID"), jwtSecret(), os.Getenv("SECRET_KEY_K1"))
+	id, err := verifyDeviceHeader(r)
 	if err != nil {
 		http.Error(w, "invalid device token", http.StatusUnauthorized)
 		return uuid.Nil, false

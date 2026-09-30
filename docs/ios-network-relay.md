@@ -1,4 +1,4 @@
-# Vidi iOS Network Relay v1 — dedicated-identity draft
+# iOS Network Relay
 
 **Physical-iPad acceptance remains NOT RUN.** Production Relay infrastructure is
 now provisioned (public `relay.vidi.ilgax.dev` -> the dedicated listener address,
@@ -465,9 +465,8 @@ remove/reinstall the bootstrap profile.
 
 ## Verification
 
-See [verification record](ios-network-relay-verification.md) for executed checks,
-limits and remaining physical acceptance. Automated loopback tests
-are not evidence of Apple identity delivery or unsupervised bypass resistance.
+Automated loopback tests are not evidence of Apple identity delivery or
+unsupervised bypass resistance; use the physical acceptance matrix above.
 
 ## Profile integrity and repair rollout
 

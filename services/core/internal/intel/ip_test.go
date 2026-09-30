@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -147,5 +148,16 @@ func TestStartCleanup(t *testing.T) {
 
 	if size > 0 {
 		t.Errorf("expected cache to be cleared due to maxCacheSize, got size %d", size)
+	}
+}
+
+func TestLookupTransportErrorDoesNotLeakAPIKey(t *testing.T) {
+	oldURL, oldKey := ipApiUrl, ipApiKey
+	ipApiUrl, ipApiKey = "http://127.0.0.1:1", "secret-api-key"
+	defer func() { ipApiUrl, ipApiKey = oldURL, oldKey }()
+
+	_, err := Lookup(context.Background(), "9.9.9.9")
+	if err == nil || strings.Contains(err.Error(), "secret-api-key") {
+		t.Fatalf("transport error leaked the API key: %v", err)
 	}
 }

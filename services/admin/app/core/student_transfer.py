@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.ownership import ownership_key
 from app.core.teacher_lifecycle import lifecycle_event
 from app.models.app_block import AppBlockRule
 from app.models.block_rule import BlockRule
@@ -27,7 +28,7 @@ async def lock_teacher_ownership(
     function = "pg_advisory_xact_lock" if exclusive else "pg_advisory_xact_lock_shared"
     await session.execute(
         text(f"SELECT {function}(hashtextextended(:key, 0))"),
-        {"key": "vidi-teacher-ownership:" + str(teacher_id)},
+        {"key": ownership_key(teacher_id)},
     )
 
 

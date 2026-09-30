@@ -48,6 +48,7 @@ func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	limitBody(w, r, 4096)
 	var body maintenanceSetRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)

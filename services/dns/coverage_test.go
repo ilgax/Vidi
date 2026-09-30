@@ -56,17 +56,6 @@ func TestStartCacheCleaner(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 }
 
-func TestRefreshBlocks_NoPool(t *testing.T) {
-	old := dbPool
-	dbPool = nil
-	defer func() { dbPool = old }()
-
-	ok := refreshBlocks()
-	if ok {
-		t.Error("expected false when no db pool")
-	}
-}
-
 func TestMinTTL_NoAnswers(t *testing.T) {
 	msg := newDNSMsg()
 	ttl := minTTL(msg)

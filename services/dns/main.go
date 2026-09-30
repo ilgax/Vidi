@@ -441,93 +441,6 @@ func minTTL(msg *dns.Msg) time.Duration {
 	return time.Duration(minVal) * time.Second
 }
 
-// ── Block rules cache ─────────────────────────────────────────────────────────
-
-var (
-	blockMu      sync.RWMutex
-	globalBlocks = make(map[string]struct{})
-	deviceBlocks = make(map[string]map[string]struct{})
-)
-
-const blockRefreshPolicyQuery = `SELECT br.domain, d.id::text AS device_id
-	 FROM block_rules br
-	 JOIN devices d ON d.student_id = br.student_id
-	 WHERE br.active = true AND br.action = 'block' AND br.student_id IS NOT NULL
-	 UNION
-	 SELECT br.domain, d.id::text AS device_id
-	 FROM block_rules br
-	 JOIN users u ON u.created_by = br.created_by AND u.role = 'student'
-	 JOIN devices d ON d.student_id = u.id
-	 WHERE br.active = true AND br.action = 'block' AND br.student_id IS NULL`
-
-func refreshBlocks() bool {
-	if dbPool == nil {
-		slog.Error("blocks: no database pool")
-		return false
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	rows, err := dbPool.Query(ctx, blockRefreshPolicyQuery)
-	if err != nil {
-		slog.Error("blocks: query failed", "err", err)
-		return false
-	}
-	defer rows.Close()
-	return replaceBlockMaps(rows)
-}
-
-type blockRows interface {
-	Next() bool
-	Scan(dest ...any) error
-	Err() error
-}
-
-func replaceBlockMaps(rows blockRows) bool {
-	gb := make(map[string]struct{})
-	db := make(map[string]map[string]struct{})
-	for rows.Next() {
-		var domain, deviceID string
-		if err := rows.Scan(&domain, &deviceID); err != nil {
-			slog.Error("blocks: row scan failed", "err", err)
-			return false
-		}
-		domain = strings.ToLower(domain)
-		if db[deviceID] == nil {
-			db[deviceID] = make(map[string]struct{})
-		}
-		db[deviceID][domain] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
-		slog.Error("blocks: rows iteration error", "err", err)
-		return false
-	}
-
-	blockMu.Lock()
-	globalBlocks = gb
-	deviceBlocks = db
-	blockMu.Unlock()
-
-	slog.Info("blocks refreshed", "device_rules", len(db))
-	return true
-}
-
-func isBlocked(deviceID, domain string) bool {
-	domain = strings.ToLower(domain)
-	blockMu.RLock()
-	defer blockMu.RUnlock()
-	if _, ok := globalBlocks[domain]; ok {
-		return true
-	}
-	if rules, ok := deviceBlocks[deviceID]; ok {
-		if _, ok := rules[domain]; ok {
-			return true
-		}
-	}
-	return false
-}
-
 func rootDomain(name string) string {
 	name = strings.ToLower(strings.TrimSuffix(name, "."))
 	registrable, err := publicsuffix.EffectiveTLDPlusOne(name)
@@ -556,10 +469,16 @@ func forwardUpstream(msg *dns.Msg) (*dns.Msg, error) {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("upstream returned HTTP %d", resp.StatusCode)
+	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamDNSMessageSize+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(body) > maxUpstreamDNSMessageSize {
+		return nil, errors.New("upstream dns message too large")
 	}
 
 	reply := new(dns.Msg)
@@ -988,6 +907,10 @@ func safeAndroidPackageName(value string) bool {
 
 const maxDNSMessageSize = 4096
 
+// maxUpstreamDNSMessageSize is the DNS wire-format ceiling; DoH replies are not
+// bound by the 4096-byte client query limit.
+const maxUpstreamDNSMessageSize = 65535
+
 func nxdomain(query *dns.Msg) []byte {
 	reply := new(dns.Msg)
 	dnsutil.SetReply(reply, query)
@@ -1220,20 +1143,7 @@ func authenticateDoH(r *http.Request) (string, error) {
 			logDNSAuthFailure(r, dnsCertificateFailureReason(err), deviceID)
 			return "", errAuthCertificate
 		}
-		if !dohLimiter.allow(deviceID) {
-			logDNSAuthFailure(r, "rate limit exceeded", deviceID)
-			return "", errAuthRateLimit
-		}
-		authorized, authErr := deviceAuthorized(r.Context(), deviceID)
-		if authErr != nil {
-			logDNSAuthFailure(r, "authorization lookup failed", deviceID)
-			return "", errAuthBackend
-		}
-		if !authorized {
-			logDNSAuthFailure(r, "unknown or removed device", deviceID)
-			return "", errAuthDeviceRejected
-		}
-		return deviceID, nil
+		return authorizeDoHDevice(r, deviceID)
 	}
 
 	rawHeader := strings.TrimSpace(r.Header.Get("X-Device-ID"))
@@ -1252,6 +1162,12 @@ func authenticateDoH(r *http.Request) (string, error) {
 		logDNSAuthFailure(r, "invalid device token", "")
 		return "", errAuthInvalidToken
 	}
+	return authorizeDoHDevice(r, deviceID)
+}
+
+// authorizeDoHDevice applies the per-device rate limit and the removal check
+// shared by the certificate and signed-token paths.
+func authorizeDoHDevice(r *http.Request, deviceID string) (string, error) {
 	if !dohLimiter.allow(deviceID) {
 		logDNSAuthFailure(r, "rate limit exceeded", deviceID)
 		return "", errAuthRateLimit

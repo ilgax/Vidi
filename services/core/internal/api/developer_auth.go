@@ -43,12 +43,7 @@ func devErrorResponse(w http.ResponseWriter, err error) {
 }
 func devDecode(w http.ResponseWriter, r *http.Request, body any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, 32768)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(body); err != nil {
-		return devFail("invalid_request", 400)
-	}
-	if decoder.Decode(&struct{}{}) != io.EOF {
+	if decodeStrictJSON(r, body) != nil {
 		return devFail("invalid_request", 400)
 	}
 	return nil
@@ -109,7 +104,7 @@ func devDevice(ctx context.Context, tx pgx.Tx, id uuid.UUID, gate bool) error {
 	return nil
 }
 func devDeviceIdentity(r *http.Request) (uuid.UUID, error) {
-	id, status, _ := authenticatedDevPortalDevice(r)
+	id, status, _ := authenticatedDeviceToken(r)
 	if status != 0 {
 		return uuid.Nil, devFail("device_authentication_required", status)
 	}
@@ -143,11 +138,7 @@ func (devPassphraseFactor) Verify(_ context.Context, _ string, in devFactorInput
 	if expected == "" {
 		return nil, devFail("factor_not_configured", 503)
 	}
-	// Compare fixed-length digests so comparison timing does not reveal the
-	// configured secret's length. Neither value is logged or returned.
-	want := sha256.Sum256([]byte(expected))
-	got := sha256.Sum256([]byte(in.Value))
-	if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+	if !devSecretMatches(in.Value, expected) {
 		return nil, devFail("invalid_passphrase", 403)
 	}
 	return nil, nil
@@ -167,10 +158,18 @@ func (devRingFactor) Verify(_ context.Context, _ string, in devFactorInput) (*uu
 	if expected == "" {
 		return nil, devFail("factor_not_configured", 503)
 	}
-	if subtle.ConstantTimeCompare([]byte(in.Value), []byte(expected)) != 1 {
+	if !devSecretMatches(in.Value, expected) {
 		return nil, devFail("invalid_ring", 403)
 	}
 	return nil, nil
+}
+
+// devSecretMatches compares fixed-length digests so comparison timing does not
+// reveal the configured secret's length. Neither value is logged or returned.
+func devSecretMatches(given, expected string) bool {
+	got := sha256.Sum256([]byte(given))
+	want := sha256.Sum256([]byte(expected))
+	return subtle.ConstantTimeCompare(got[:], want[:]) == 1
 }
 
 type devPasskeyFactor struct{}

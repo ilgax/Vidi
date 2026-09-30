@@ -6,12 +6,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"os"
 	"time"
 
 	"core/internal/db"
 	"core/internal/intel"
-	"core/internal/security"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -58,15 +56,8 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	// request bounded, but large enough for both queues to batch together.
 	limitBody(w, r, 64*1024)
 
-	rawHeader := r.Header.Get("X-Device-ID")
-	if rawHeader == "" {
-		http.Error(w, "missing X-Device-ID", http.StatusBadRequest)
-		return
-	}
-
-	deviceID, err := security.VerifyDeviceToken(rawHeader, jwtSecret(), os.Getenv("SECRET_KEY_K1"))
-	if err != nil {
-		http.Error(w, "invalid or unauthorized device token", http.StatusUnauthorized)
+	deviceID, ok := deviceIDFromCheckin(w, r)
+	if !ok {
 		return
 	}
 
@@ -236,7 +227,11 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		&enrolledAt, &vpnSuspected, &lockedUntil, &lockMessage, &lockImageURL,
 		&lockRevision, &devPortalBlocked, &mediaGeneration,
 	); err != nil {
+		// Never answer with zero-value state: the client would persist it (for
+		// example dev_portal_blocked=false). A 503 keeps its enrollment and retries.
 		slog.Error("checkin: failed to read derived device state", "device_id", deviceID, "err", err)
+		http.Error(w, "device state unavailable", http.StatusServiceUnavailable)
+		return
 	}
 	var protection *ProtectionHealth
 	if len(protectionJSON) > 0 {

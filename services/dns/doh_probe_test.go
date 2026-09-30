@@ -55,7 +55,6 @@ func installProbeLogSpy(t *testing.T) *int32 {
 }
 
 func TestDoHProbe_SuccessIs204AndNeverLogs(t *testing.T) {
-	setBlocks(nil, nil)
 	resetDedup()
 	logSpy := installProbeLogSpy(t)
 
@@ -82,7 +81,6 @@ func TestDoHProbe_SuccessIs204AndNeverLogs(t *testing.T) {
 func TestDoHProbe_ExercisesUpstream(t *testing.T) {
 	// Point upstream at a dead port: the probe must fail closed (502),
 	// proving the upstream resolver dependency is part of the probed path.
-	setBlocks(nil, nil)
 	resetDedup()
 
 	oldUpstream := upstream
@@ -98,7 +96,6 @@ func TestDoHProbe_ExercisesUpstream(t *testing.T) {
 }
 
 func TestDoHProbe_RejectsArbitraryQuery(t *testing.T) {
-	setBlocks(nil, nil)
 	resetDedup()
 
 	upURL, upClose := mockUpstream(t)
@@ -116,7 +113,6 @@ func TestDoHProbe_RejectsArbitraryQuery(t *testing.T) {
 }
 
 func TestDoHProbe_RejectsWrongQType(t *testing.T) {
-	setBlocks(nil, nil)
 	resetDedup()
 
 	w := httptest.NewRecorder()
@@ -127,7 +123,6 @@ func TestDoHProbe_RejectsWrongQType(t *testing.T) {
 }
 
 func TestDoHProbe_RejectsWrongName(t *testing.T) {
-	setBlocks(nil, nil)
 	resetDedup()
 
 	w := httptest.NewRecorder()
@@ -138,7 +133,6 @@ func TestDoHProbe_RejectsWrongName(t *testing.T) {
 }
 
 func TestDoHProbe_RejectsTwoQuestions(t *testing.T) {
-	setBlocks(nil, nil)
 	resetDedup()
 
 	msg := new(dns.Msg)
@@ -166,7 +160,6 @@ func TestDoHProbe_StillAuthenticates(t *testing.T) {
 }
 
 func TestDoHProbe_WithoutHeaderIsNormalQuery(t *testing.T) {
-	setBlocks(nil, nil)
 	resetDedup()
 
 	upURL, upClose := mockUpstream(t)

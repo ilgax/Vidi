@@ -151,12 +151,11 @@ func TestTeacherIOS_RefreshApps_RejectsAndroid(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
-func TestRepairToken_CannotAccessTeacherEndpoints(t *testing.T) {
-	// A repair token is not a teacher JWT; RequireTeacher rejects Bearer
-	// tokens that are not valid JWTs. This asserts the separation contract.
+func TestNonJWTBearerCannotAccessTeacherEndpoints(t *testing.T) {
+	// RequireTeacher rejects Bearer tokens that are not valid teacher JWTs.
 	t.Setenv("SECRET_KEY", "test-secret")
 	req := httptest.NewRequest(http.MethodGet, "/api/teacher/devices", nil)
-	req.Header.Set("Authorization", "Bearer repair-token-abcdef")
+	req.Header.Set("Authorization", "Bearer opaque-token-abcdef")
 	rec := httptest.NewRecorder()
 	RequireTeacher(sentinelHandler).ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)

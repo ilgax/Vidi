@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 var panelReferencePattern = regexp.MustCompile(`dvc_[0-9a-f]{32}`)
@@ -180,16 +181,11 @@ func resolvePanelDeviceRequest(r *http.Request) error {
 			return fmt.Errorf("request too large")
 		}
 	}
-	refs := panelReferencePattern.FindAllString(raw+string(body), -1)
-	for _, ref := range refs {
-		panel, err := uuid.Parse(ref[4:])
-		if err != nil {
-			return err
-		}
-		var id uuid.UUID
-		if err = dbForContext(r.Context()).QueryRow(r.Context(), `SELECT id FROM devices WHERE panel_ref=$1`, panel).Scan(&id); err != nil {
-			return err
-		}
+	ids, err := resolvePanelReferences(r.Context(), panelReferencePattern.FindAllString(raw+string(body), -1))
+	if err != nil {
+		return err
+	}
+	for ref, id := range ids {
 		raw = strings.ReplaceAll(raw, ref, id.String())
 		body = bytes.ReplaceAll(body, []byte(ref), []byte(id.String()))
 		if route := chi.RouteContext(r.Context()); route != nil {
@@ -209,6 +205,49 @@ func resolvePanelDeviceRequest(r *http.Request) error {
 		r.ContentLength = int64(len(body))
 	}
 	return nil
+}
+
+// resolvePanelReferences maps each distinct panel reference to its device ID
+// in one query. A request body can repeat references many times, so a query
+// per match would let one request issue an unbounded number of lookups.
+func resolvePanelReferences(ctx context.Context, refs []string) (map[string]uuid.UUID, error) {
+	resolved := map[string]uuid.UUID{}
+	if len(refs) == 0 {
+		return resolved, nil
+	}
+	panels := make([]uuid.UUID, 0, len(refs))
+	for _, ref := range refs {
+		if _, seen := resolved[ref]; seen {
+			continue
+		}
+		panel, err := uuid.Parse(ref[4:])
+		if err != nil {
+			return nil, err
+		}
+		resolved[ref] = uuid.Nil
+		panels = append(panels, panel)
+	}
+	rows, err := dbForContext(ctx).Query(ctx, `SELECT id,panel_ref FROM devices WHERE panel_ref=ANY($1::uuid[])`, panels)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, panel uuid.UUID
+		if err = rows.Scan(&id, &panel); err != nil {
+			return nil, err
+		}
+		resolved["dvc_"+strings.ReplaceAll(panel.String(), "-", "")] = id
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, id := range resolved {
+		if id == uuid.Nil {
+			return nil, pgx.ErrNoRows
+		}
+	}
+	return resolved, nil
 }
 
 type panelResponseWriter struct {

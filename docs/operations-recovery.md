@@ -5,10 +5,20 @@ passkeys and offline recovery codes are independent of the application account
 and production PostgreSQL. Provision the management service and each host executor
 once using [operations.env.example](operations.env.example) and
 [operations-executor.json.example](operations-executor.json.example).
-Implementation and local acceptance for the reduced scope are complete; see
-[acceptance and production setup](operations-acceptance.md) for the evidence and
-remaining activation prerequisites. The [operations plan](dev-operations-plan.md)
-retains the approved scope and milestone history.
+
+Production activation needs:
+
+1. A separate management host and HTTPS origin that stay reachable when the
+   application host, its database or its proxy fails.
+2. Distinct registered host identities, a boot-enabled executor and Ubuntu 24.04
+   update coordination, deployed through the normal release workflow.
+3. A recovery account, enrolled passkeys and a tested offline recovery-code set,
+   stored separately from the management host.
+4. Independent public health probes and a tested notification destination.
+5. An isolated backup verifier with read-only object access and its own
+   decryption identity, and verified schedules.
+6. Encrypted management-state backups with an off-host copy and offline key
+   custody.
 
 ## Background-work alerts
 

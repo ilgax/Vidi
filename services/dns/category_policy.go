@@ -230,15 +230,14 @@ func evaluatePolicy(deviceID, domain string) (policyDecision, error) {
 	if isPrivateRelayBootstrapDomain(normalized) {
 		return policyDecision{blocked: true, reason: privateRelayBlockReason}, nil
 	}
-	if categoryDB == nil {
-		if isBlocked(deviceID, normalized) {
-			return policyDecision{blocked: true, reason: "manual"}, nil
+	// Production refuses to start without the category index; tests may run
+	// without it, in which case domain rules still apply unclassified.
+	var classified []string
+	if categoryDB != nil {
+		var err error
+		if classified, err = categoryDB.matches(normalized); err != nil {
+			return policyDecision{}, err
 		}
-		return policyDecision{}, nil
-	}
-	classified, err := categoryDB.matches(normalized)
-	if err != nil {
-		return policyDecision{}, err
 	}
 
 	policyMu.RLock()
@@ -246,7 +245,7 @@ func evaluatePolicy(deviceID, domain string) (policyDecision, error) {
 	policyMu.RUnlock()
 	decision := policy.Evaluate(normalized,
 		func(suffix string) (string, bool) { rule, ok := device.rules[suffix]; return rule.action, ok },
-		func(category string) bool { return device.categories[category] }, classified, isBlocked(deviceID, normalized))
+		func(category string) bool { return device.categories[category] }, classified, false)
 	return policyDecision{blocked: decision.Blocked, reason: decision.Reason, categories: decision.Categories}, nil
 }
 

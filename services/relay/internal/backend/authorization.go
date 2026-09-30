@@ -35,7 +35,6 @@ func RefreshAuthorization(ctx context.Context, pool *pgxpool.Pool, auth *datapla
  FROM ios_relay_identities i JOIN devices d ON d.id=i.device_id AND d.ios_enrollment_generation=i.authorized_generation
  JOIN ios_relay_devices r ON r.device_id=d.id JOIN mdm_inventory m ON m.device_id=d.id
  WHERE d.platform='ios' AND d.removed_at IS NULL AND i.authorized_not_after>now()
- AND split_part(m.payload->>'OSVersion','.',1) ~ '^[0-9]{2,3}$'
  AND CASE WHEN split_part(m.payload->>'OSVersion','.',1) ~ '^[0-9]{2,3}$' THEN split_part(m.payload->>'OSVersion','.',1)::integer>=17 ELSE false END
  AND (r.runtime_override='enabled' OR (r.runtime_override='inherit' AND COALESCE((SELECT value->>'fleet_enabled' FROM system_settings WHERE key='ios_relay'),'false')='true'))
  LIMIT 50001`)
