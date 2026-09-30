@@ -4,7 +4,7 @@
     <p v-if="loading" role="status" class="attention-empty">{{ $t('incidents.loading') }}</p>
     <p v-else-if="error" role="alert" class="attention-empty text-rose-600">{{ $t('incidents.error') }}</p>
     <div v-else-if="!items.length" class="attention-empty"><span class="empty-check"><UiIcon name="check" /></span><strong>{{ $t('console.all_caught_up') }}</strong><p>{{ $t('incidents.empty') }}</p></div>
-    <div v-else-if="dense" class="incident-list"><IncidentRow v-for="i in items" :key="i.id" :incident="i" :busy="busy" @open="selectedId = i.id" @acknowledge="acknowledge(i)" /></div>
+    <div v-else-if="dense" class="incident-list"><IncidentRow v-for="i in items" :key="i.id" :incident="i" :busy="busy" @open="selectedId = i.id" @acknowledge="acknowledge(i)" @delete="remove(i.id)" /></div>
     <div v-else class="attention-items">
       <button v-for="i in items" :key="i.id" type="button" class="attention-item" @click="selectedId = i.id">
         <span class="incident-indicator" :class="'severity-' + i.severity"></span>
@@ -12,7 +12,7 @@
       </button>
     </div>
     <RouterLink :to="{ path: '/alerts', query: { student_id: studentId, device_id: deviceId } }" class="attention-footer">{{ $t('console.review_alerts') }}<UiIcon name="arrow" /></RouterLink>
-    <IncidentDrawer v-if="selectedId" :key="selectedId" :incident-id="selectedId" @close="selectedId = null" @updated="load" />
+    <IncidentDrawer v-if="selectedId" :key="selectedId" :incident-id="selectedId" @close="selectedId = null" @updated="load" @delete="remove(selectedId)" />
   </section>
 </template>
 <script setup lang="ts">
@@ -22,6 +22,8 @@ import UiIcon from './UiIcon.vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 import api from '../api'
 import { useWsStore } from '../stores/ws'
+import { useI18n } from 'vue-i18n'
+import { useConfirm } from '../composables/useConfirm'
 import { isAttention, mergeIncident, type Incident } from '../incidents'
 const props = defineProps<{ studentId?: string; deviceId?: string; dense?: boolean }>(),
   items = ref<Incident[]>([]),
@@ -36,6 +38,20 @@ async function acknowledge(incident: Incident) {
   try {
     await api.post(`/teacher/incidents/${incident.id}/acknowledge`)
     await load()
+  } catch { error.value = true }
+  finally { busy.value = false }
+}
+const { t } = useI18n(), confirm = useConfirm()
+// Ids deleted here, so a live update for them doesn't bring them back.
+const deleted = new Set<string>()
+async function remove(id: string) {
+  if (busy.value || !(await confirm.show(t('incidents.delete_confirm'), t('incidents.delete'), t('btn.cancel')))) return
+  busy.value = true
+  try {
+    await api.delete(`/teacher/incidents/${id}`)
+    deleted.add(id)
+    items.value = items.value.filter((i) => i.id !== id)
+    if (selectedId.value === id) selectedId.value = null
   } catch { error.value = true }
   finally { busy.value = false }
 }
@@ -60,7 +76,7 @@ async function load() {
 }
 async function update(data: unknown) {
   const id = (data as { id?: string })?.id
-  if (!id) return
+  if (!id || deleted.has(id)) return
   try {
     const i: Incident = (await api.get(`/teacher/incidents/${id}`)).data.data
       .incident

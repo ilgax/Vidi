@@ -14,6 +14,7 @@
           <VpnRecoveryPanel v-if="!system && canRecover(detail.incident)" :device-id="detail.incident.device_id!" compact prominent />
           <DnsRetryPanel v-if="!system && canRetryDns(detail.incident)" :device-id="detail.incident.device_id!" :degraded="true" compact prominent />
           <button v-if="!detail.incident.acknowledged" class="btn-secondary" :disabled="busy" @click="acknowledge">{{ $t('incidents.acknowledge') }}</button>
+          <button v-else class="btn-secondary" :disabled="busy" @click="$emit('delete')">{{ $t('incidents.delete') }}</button>
         </div>
       </header>
       <div v-if="!system && detail.incident.state !== 'resolved'" class="remediation-guidance"><h3>{{ $t('incidents.action') }}</h3><p>{{ action(detail.incident.type) }}</p></div>
@@ -207,7 +208,7 @@ import OperationsHealthEvidence from './OperationsHealthEvidence.vue'
 import VpnRecoveryPanel from './VpnRecoveryPanel.vue'
 import DnsRetryPanel from './DnsRetryPanel.vue'
 const props = defineProps<{ incidentId: string; system?: boolean }>()
-const emit = defineEmits<{ close: []; updated: [] }>()
+const emit = defineEmits<{ close: []; updated: []; delete: [] }>()
 const { t } = useI18n(), ws = useWsStore()
 const system = computed(() => !!props.system)
 const endpoint = computed(() => `/teacher/${system.value ? 'system-incidents' : 'incidents'}`)

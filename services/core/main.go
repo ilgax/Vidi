@@ -300,9 +300,11 @@ func main() {
 		r.Delete("/api/teacher/incidents/mutes/{id}", api.HandleIncidentMute)
 		r.Get("/api/teacher/incidents/{id}", api.HandleIncidentDetail)
 		r.Post("/api/teacher/incidents/{id}/acknowledge", api.HandleIncidentAcknowledge)
+		r.Delete("/api/teacher/incidents/{id}", api.HandleIncidentDelete)
 		r.Get("/api/teacher/system-incidents", api.HandleIncidentList)
 		r.Get("/api/teacher/system-incidents/{id}", api.HandleIncidentDetail)
 		r.Post("/api/teacher/system-incidents/{id}/acknowledge", api.HandleIncidentAcknowledge)
+		r.Delete("/api/teacher/system-incidents/{id}", api.HandleIncidentDelete)
 		r.Get("/api/teacher/alerts", api.HandleTeacherListAlerts)
 		r.Put("/api/teacher/alerts/{id}", api.HandleTeacherUpdateAlert)
 

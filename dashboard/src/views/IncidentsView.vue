@@ -180,7 +180,7 @@
       {{ $t('incidents.empty') }}
     </div>
     <div class="incident-list incident-list-separated">
-      <IncidentRow v-for="i in items" :key="i.id" :incident="i" :system="system" :busy="busy" @open="open(i.id)" @acknowledge="acknowledge(i)" />
+      <IncidentRow v-for="i in items" :key="i.id" :incident="i" :system="system" :busy="busy" @open="open(i.id)" @acknowledge="acknowledge(i)" @delete="remove(i.id)" />
     </div>
     <div v-if="offset > 0 || hasMore" class="flex justify-between">
       <button
@@ -203,7 +203,7 @@
     </p>
 
     </div>
-    <IncidentDrawer v-if="selectedId" :key="`${system}:${selectedId}`" :incident-id="selectedId" :system="system" @close="selectedId = null" @updated="load" />
+    <IncidentDrawer v-if="selectedId" :key="`${system}:${selectedId}`" :incident-id="selectedId" :system="system" @close="selectedId = null" @updated="load" @delete="remove(selectedId)" />
   </div>
 </template>
 
@@ -225,6 +225,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useWsStore } from '../stores/ws'
 import { mergeIncident, type Incident } from '../incidents'
+import { useConfirm } from '../composables/useConfirm'
 const route = useRoute(),
   { t } = useI18n(),
   ws = useWsStore()
@@ -333,6 +334,22 @@ async function acknowledge(i: Incident) {
     await api.post(`${endpoint.value}/${i.id}/acknowledge`)
     i.acknowledged = true
     items.value = mergeIncident(items.value, i)
+  } catch {
+    error.value = t('incidents.error')
+  } finally {
+    busy.value = false
+  }
+}
+const confirm = useConfirm()
+// Removes an acknowledged incident from this teacher's list. It comes back
+// if the problem happens again.
+async function remove(id: string) {
+  if (!(await confirm.show(t('incidents.delete_confirm'), t('incidents.delete'), t('btn.cancel')))) return
+  busy.value = true
+  try {
+    await api.delete(`${endpoint.value}/${id}`)
+    items.value = items.value.filter((i) => i.id !== id)
+    if (selectedId.value === id) selectedId.value = null
   } catch {
     error.value = t('incidents.error')
   } finally {

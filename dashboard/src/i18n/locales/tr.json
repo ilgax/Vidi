@@ -1357,6 +1357,8 @@
     "occurrences": "{count} kesinti",
     "acknowledge": "Görüldü olarak işaretle",
     "details": "Ayrıntıları aç",
+    "delete": "Sil",
+    "delete_confirm": "Bu uyarı listenizden silinsin mi? Sorun tekrar yaşanırsa geri gelir.",
     "previous": "Önceki",
     "next": "Sonraki",
     "retention": "Tamamlanan etkinlikler 30 gün saklanır. Görüldü olarak işaretlemek olayı çözmez.",
