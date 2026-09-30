@@ -13,7 +13,7 @@ import com.vidi.android.data.local.StoredLockState
  * or read before the first credential unlock.
  */
 internal fun directBootSecureLockState(marker: SecureLockMarker?): StoredLockState? =
-    marker?.takeIf { it.active }?.let { StoredLockState(revision = it.revision, lockedUntil = "indefinite") }
+    marker?.takeIf { it.active && !it.overridden }?.let { StoredLockState(revision = it.revision, lockedUntil = "indefinite") }
 
 /**
  * Best-effort Secure Lock pre-arming before the first credential unlock.

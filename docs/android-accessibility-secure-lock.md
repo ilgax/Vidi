@@ -1,5 +1,9 @@
 # Android Accessibility and Secure Lock
 
+The current behavior includes [local security-key override](android-local-security-key-override.md).
+That document records the implementation audit, explicit credential designation,
+offline verification, revision-bound override and physical-device acceptance.
+
 This change is Android-specific. Device Admin plus ordinary Android permissions
 provide best-effort protection, not Device Owner enforcement. Vidi cannot override
 system UI, force-stop, app-data removal, permission revocation or OS process
@@ -116,8 +120,11 @@ If the connected service cannot attach, the normal overlay is a degraded
 fallback. Removal is synchronous before replacement; two Secure Lock surfaces
 are never intentionally rendered together.
 
-Every accepted window event reconciles the local blocker. An observed keyguard
-locked-to-unlocked transition triggers system relocking locally. Duplicate
+Every accepted window event reconciles the local blocker. An attached
+Accessibility overlay remains the primary containment after keyguard dismissal.
+An application overlay starts a two-second relock deadline on an observed
+locked-to-unlocked transition; artwork interaction can reserve a fixed ten-second
+hidden gesture window while the blocker stays attached. Duplicate
 events are debounced using elapsed realtime; sleeping devices are not repeatedly
 locked for unrelated polling. Screen/user lifecycle events, committed revisions
 and the lease-driven foreground poll (when a lease is active) also reconcile
@@ -132,7 +139,7 @@ Secure Lock enforcement is pre-armed before the first credential unlock as far
 as plain Android (non-Device-Owner) permits:
 
 1. `ACTION_LOCKED_BOOT_COMPLETED` reads only the minimal device-protected marker
-   (`active`, `revision`) and never clears it or accesses credentials.
+   (`active`, `revision`, bound successful override revision) and never clears it or accesses credentials.
 2. If the marker says Secure Lock is active, the Direct Boot path attaches the
    best available blocker through the process-scoped `SecureLockSurfaceHost`.
    `VidiAccessibilityService` is declared `android:directBootAware="true"`, so a
@@ -172,6 +179,10 @@ Application initialization waits for user credential availability. On normal
 boot/user unlock, the process runtime restores enforcement from the marker before
 loading optional presentation. WorkManager initializes lazily after credentials
 are available; it is not responsible for maintaining the local lock.
+
+Successful local security-key verification can suppress only the current revision
+without clearing authoritative lock intent. The boot marker records this separately
+with a hashed enrollment binding; a new teacher revision enforces again.
 
 Marker writes are monotonic across store instances. A newer unlocked marker wins
 over stale credential data, preventing an interrupted unlock write from reviving
@@ -227,7 +238,7 @@ and no duration selector or duration field in its lock request. It derives:
 
 | Display | Evidence |
 | --- | --- |
-| Securely locked | Current applied revision, active Accessibility blocker, Device Admin, secure credential, connected/enabled Accessibility, successful system-lock call and locked keyguard |
+| Securely locked | Current applied revision, active Accessibility blocker, Device Admin, secure credential, connected/enabled Accessibility, successful initial system-lock call |
 | Lock pending | Device has not applied desired revision, including an offline Unlock |
 | Locked · degraded | A blocker is active but fallback or a required security capability is missing; also a confirmed Device Admin/keyguard lock without an app-level blocker |
 | Enforcement lost | Applied lock reports inactive enforcement, neither a blocker nor a confirmed system lock, or prior enforcement evidence is stale |
@@ -288,7 +299,7 @@ References: [Play AccessibilityService policy](https://support.google.com/google
 6. Open a configured blocked app; show immediate event-driven blocking.
 7. Demonstrate teacher Secure Lock and Android locking automatically without a tap.
 8. Authenticate with the Android PIN while the server lock remains active; show
-   the pre-armed Secure Lock blocker and local relocking.
+   the pre-armed Accessibility blocker remaining active without automatic relocking.
 9. Demonstrate teacher Unlock and normal use after authenticated reconciliation.
 
 ## Real-device acceptance (not yet executed)

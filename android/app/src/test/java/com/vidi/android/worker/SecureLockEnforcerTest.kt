@@ -71,7 +71,7 @@ class SecureLockEnforcerTest {
         assertEquals(lock, degraded.state)
     }
 
-    @Test fun duplicateWindowsAreDebouncedAndAuthenticationRelocksLocally() {
+    @Test fun duplicateAccessibilityWindowsAndAuthenticationKeepContainment() {
         val platform = Platform()
         val enforcer = SecureLockEnforcer(platform)
         enforcer.committed(lock)
@@ -81,8 +81,8 @@ class SecureLockEnforcerTest {
         enforcer.reconcile()
         platform.locked = false
         enforcer.reconcile()
-        assertEquals(2, platform.calls.count { it == "lockNow" })
-        assertEquals("attach", platform.calls[platform.calls.lastIndex - 1])
+        assertEquals(1, platform.calls.count { it == "lockNow" })
+        assertEquals("attach", platform.calls.last())
     }
 
     @Test fun staleAndEqualUnlockCannotReleaseAndNewerUnlockRemovesSurface() {

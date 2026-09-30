@@ -1,6 +1,7 @@
 export interface SecureLockHealth {
   applied_revision: number
   active: boolean
+  local_override_revision?: number | null
   device_admin_active: boolean
   secure_credential: boolean
   accessibility_enabled: boolean
@@ -12,7 +13,7 @@ export interface SecureLockHealth {
   system_lock_succeeded: boolean
 }
 
-export type SecureLockStatus = 'securely_locked' | 'pending' | 'degraded' | 'enforcement_lost' | 'unlocked'
+export type SecureLockStatus = 'securely_locked' | 'pending' | 'degraded' | 'enforcement_lost' | 'unlocked' | 'locally_overridden'
 
 export function secureLockStatus(
   desiredActive: boolean, revision: number, health: SecureLockHealth | null | undefined,
@@ -26,6 +27,7 @@ export function secureLockStatus(
   const age = reportedAt ? now - Date.parse(reportedAt) : NaN
   const fresh = Number.isFinite(age) && age >= 0 && age < 5 * 60_000
   if (!desiredActive) return health.active || health.accessibility_overlay_active || health.application_overlay_active ? 'pending' : 'unlocked'
+  if (fresh && !health.active && health.applied_revision === revision && health.local_override_revision === revision) return 'locally_overridden'
   if (!fresh || !health.active) {
     return 'enforcement_lost'
   }
@@ -35,7 +37,7 @@ export function secureLockStatus(
   }
   if (!health.device_admin_active || !health.secure_credential || !health.accessibility_enabled ||
     !health.accessibility_connected || !health.accessibility_overlay_active ||
-    !health.system_lock_succeeded || !health.keyguard_locked) return 'degraded'
+    !health.system_lock_succeeded) return 'degraded'
   return 'securely_locked'
 }
 
