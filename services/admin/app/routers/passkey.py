@@ -841,3 +841,94 @@ async def elevation_complete(
             "purpose": "remote_dev_controls",
         }
     )
+
+
+class _LocalLockDesignation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    credential_id: uuid.UUID | None
+
+
+@router.put("/secure-lock-credential")
+async def designate_secure_lock_credential(
+    request: Request,
+    body: _LocalLockDesignation,
+    user: Annotated[User, Depends(_passkey_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    """Explicit opt-in of one existing key; null revokes offline authorization."""
+    from app.models.audit_event import AuditEvent
+    from app.routers.local_lock_verifier import public_verifier
+
+    _elevation_user(request, user)
+    owner = await _lock_owner(session, user)
+    if body.credential_id is not None:
+        credential = (
+            await session.execute(
+                select(PasskeyCredential)
+                .where(
+                    PasskeyCredential.id == body.credential_id,
+                    PasskeyCredential.user_id == owner.id,
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if credential is None:
+            raise HTTPException(404, "Passkey not found")
+        public_verifier(credential)  # Reject unsupported keys before authorizing.
+    version = (
+        await session.execute(
+            text("""UPDATE secure_lock_override_authorization
+                SET credential_id=:credential,updated_by=:actor
+                WHERE singleton RETURNING version"""),
+            {"credential": body.credential_id, "actor": owner.id},
+        )
+    ).scalar_one()
+    session.add(
+        AuditEvent(
+            actor_id=str(owner.id),
+            actor_role="dev",
+            action="secure_lock.credential_designated",
+            target_type="passkey",
+            target_id=str(body.credential_id) if body.credential_id else None,
+            details=json.dumps({"authorization_version": version}),
+        )
+    )
+    await session.commit()
+    return DataResponse(data={"version": version, "credential_id": body.credential_id})
+
+
+@router.post("/internal/devportal/local-verifier")
+async def secure_lock_local_verifier(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    from app.routers.local_lock_verifier import public_verifier
+
+    _internal_dev_auth(request)
+    row = (
+        await session.execute(
+            text("""SELECT version,credential_id
+        FROM secure_lock_override_authorization WHERE singleton""")
+        )
+    ).one()
+    result: dict = {"version": row.version, "verifier": None}
+    if row.credential_id is not None:
+        credential = (
+            await session.execute(
+                select(PasskeyCredential)
+                .join(User, User.id == PasskeyCredential.user_id)
+                .where(
+                    PasskeyCredential.id == row.credential_id,
+                    User.role == "dev",
+                    User.is_active == True,
+                )
+            )
+        ).scalar_one_or_none()
+        origins = _android_app_origins()
+        if credential is not None and origins:
+            result["verifier"] = {
+                **public_verifier(credential),
+                "rp_id": settings.RP_ID,
+                "origins": origins,
+            }
+    return DataResponse(data=result)

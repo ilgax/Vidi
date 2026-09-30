@@ -68,6 +68,7 @@ class SecureLockHandoffTest {
         assertEquals(SecureLockSurface.ACCESSIBILITY, platform.attachedSurface)
         assertEquals(SecureLockSurface.ACCESSIBILITY, enforcer.surface)
         assertEquals("indefinite", enforcer.state.lockedUntil)
+        assertFalse("restored Accessibility containment must not relock after the boot PIN", platform.calls.contains("lockNow"))
     }
 
     @Test

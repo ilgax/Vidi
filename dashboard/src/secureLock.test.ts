@@ -21,7 +21,7 @@ describe('Android Secure Lock', () => {
     expect(secureLockStatus(true, 51, healthy, report, now)).toBe('securely_locked')
   })
   it('reports fallback and missing security capabilities as degraded', () => {
-    for (const key of ['device_admin_active', 'secure_credential', 'accessibility_enabled', 'accessibility_connected', 'system_lock_succeeded', 'keyguard_locked']) {
+    for (const key of ['device_admin_active', 'secure_credential', 'accessibility_enabled', 'accessibility_connected', 'system_lock_succeeded']) {
       expect(secureLockStatus(true, 51, {...healthy, [key]: false}, report, now)).toBe('degraded')
     }
     expect(secureLockStatus(true, 51, {...healthy, accessibility_overlay_active: false, application_overlay_active: true}, report, now)).toBe('degraded')
@@ -30,6 +30,15 @@ describe('Android Secure Lock', () => {
     expect(secureLockStatus(true, 51, {...healthy, accessibility_overlay_active: false}, report, now)).toBe('degraded')
     expect(secureLockStatus(true, 51, {...healthy, accessibility_overlay_active: false, keyguard_locked: false}, report, now)).toBe('enforcement_lost')
     expect(secureLockStatus(true, 51, healthy, report, now + 300_000)).toBe('enforcement_lost')
+  })
+  it('recognizes Accessibility containment after Android PIN dismissal', () => {
+    expect(secureLockStatus(true, 51, {...healthy, keyguard_locked: false}, report, now)).toBe('securely_locked')
+  })
+  it('reports a fresh current local override while newer teacher locks remain pending', () => {
+    const overridden = {...healthy, active: false, accessibility_overlay_active: false, local_override_revision: 51}
+    expect(secureLockStatus(true, 51, overridden, report, now)).toBe('locally_overridden')
+    expect(secureLockStatus(true, 52, overridden, report, now)).toBe('pending')
+    expect(secureLockStatus(true, 51, overridden, report, now + 300_000)).toBe('enforcement_lost')
   })
   it('keeps offline unlock pending until the device applies the newer revision', () => {
     expect(secureLockStatus(false, 52, healthy, report, now)).toBe('pending')

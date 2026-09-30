@@ -11,6 +11,7 @@ results live in Git history, not here.
 | [Alerts v2](alerts-v2.md) | Incident types, lifecycle and delivery |
 | [Android protection health](android-protection-health.md) | Permissions, incidents, lock reconciliation and recovery |
 | [Android Accessibility and Secure Lock](android-accessibility-secure-lock.md) | Lock enforcement and Accessibility requirements |
+| [Android local security-key override](android-local-security-key-override.md) | Offline designated-key verification and revision-bound local release |
 | [Android VPN resilience](android-vpn-resilience-v2.md) | VPN recovery and DNS fallback |
 | [Android media activity](android-media-activity.md) | Playback collection and privacy |
 | [Temporary app access](android-app-access.md) | Student requests and teacher grants |

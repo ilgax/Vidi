@@ -17,6 +17,10 @@ internal object SecureLockSurfaceHost {
     @Volatile
     private var changed: () -> Unit = {}
     @Volatile
+    private var artworkDown: () -> Unit = {}
+    @Volatile
+    private var artworkTap: () -> Unit = {}
+    @Volatile
     private var instance: SecureLockOverlay? = null
 
     val accessibilityService: VidiAccessibilityService? get() = accessibility
@@ -29,12 +33,19 @@ internal object SecureLockSurfaceHost {
                 context.applicationContext,
                 { accessibility },
                 { changed() },
+                { artworkDown() },
+                { artworkTap() },
             ).also { instance = it }
         }
     }
 
     fun setAccessibility(service: VidiAccessibilityService?) {
         accessibility = service
+    }
+
+    fun setArtworkListeners(down: () -> Unit, tap: () -> Unit) {
+        artworkDown = down
+        artworkTap = tap
     }
 
     fun setChangedListener(listener: () -> Unit) {

@@ -12,6 +12,9 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.data.local.StoredLockState
+import com.vidi.android.data.local.EnrollmentIdentity
+import com.vidi.android.data.api.LocalLockAuthorization
+import com.vidi.android.ui.SecurityKeyOverrideActivity
 import com.vidi.android.data.api.DesiredLockState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,17 +65,42 @@ internal class EnforcementRuntime private constructor(private val context: Conte
     )
     @Volatile private var vpnMonitoring = false
 
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val deadlineTask = Runnable { deadlineAt = null; enforcer.reconcile(); publishLockHealth(); validateOverrideActivity() }
+    private var deadlineAt: Long? = null
+    private var overrideToken: String? = null
+    private var overrideLease: LocalOverrideLease? = null
+    private var overrideActivity: SecurityKeyOverrideActivity? = null
+    private var overrideSurface = SecureLockSurface.NONE
+
     private val overlay by lazy { SecureLockSurfaceHost.overlay(context) }
     private val keyguard = context.getSystemService(KeyguardManager::class.java)
     private val admin = context.getSystemService(DevicePolicyManager::class.java)
-    private val enforcer by lazy {
+    private val enforcer: SecureLockEnforcer by lazy {
         SecureLockEnforcer(object : SecureLockPlatform {
-            override fun attach(state: StoredLockState) = overlay.attach(state)
-            override fun remove() = overlay.remove()
+            override fun attach(state: StoredLockState): SecureLockSurface =
+                if (overrideActivity?.contained() == true && enforcer.ceremonyRevision == state.revision) overrideSurface
+                else overlay.attach(state)
+            override fun remove() {
+                overlay.remove()
+                overrideActivity?.finish()
+                overrideActivity = null
+                overrideLease?.revoke()
+                overrideLease = null
+                overrideToken = null
+            }
             override fun adminActive() = admin.isAdminActive(ComponentName(context, VidiAdminReceiver::class.java))
             override fun keyguardLocked() = keyguard.isKeyguardLocked
             override fun interactive() = context.getSystemService(android.os.PowerManager::class.java).isInteractive
             override fun elapsedRealtime() = SystemClock.elapsedRealtime()
+            override fun ceremonyContained(): Boolean = overrideActivity?.contained() ?: (overlay.active() == enforcer.surface)
+            override fun scheduleReconcile(delayMillis: Long) {
+                val at = SystemClock.elapsedRealtime() + delayMillis
+                if (deadlineAt?.let { it <= at } == true) return
+                handler.removeCallbacks(deadlineTask)
+                deadlineAt = at
+                handler.postDelayed(deadlineTask, delayMillis)
+            }
             override fun lockNow(): Boolean = runCatching { admin.lockNow() }.isSuccess
         })
     }
@@ -88,6 +116,10 @@ internal class EnforcementRuntime private constructor(private val context: Conte
             enforcer = enforcer,
             adoptRuntimeCallbacks = {
                 SecureLockSurfaceHost.setChangedListener(::reconcileLock)
+                SecureLockSurfaceHost.setArtworkListeners(
+                    down = { enforcer.artworkDown() },
+                    tap = { if (enforcer.artworkTap()) launchLocalOverride() },
+                )
                 // Adopt an AccessibilityService that connected before
                 // credential unlock through the Direct Boot pre-arm path.
                 SecureLockSurfaceHost.accessibilityService?.let(::accessibilityConnected)
@@ -110,6 +142,7 @@ internal class EnforcementRuntime private constructor(private val context: Conte
                 }
                 enforcer.committed(state)
                 publishLockHealth()
+                validateOverrideActivity()
             }
         }
         ContextCompat.registerReceiver(context, object : BroadcastReceiver() {
@@ -148,6 +181,7 @@ internal class EnforcementRuntime private constructor(private val context: Conte
                 withContext(Dispatchers.Main.immediate) {
                     enforcer.committed(persisted)
                     publishLockHealth()
+                    validateOverrideActivity()
                 }
             }
         }
@@ -174,6 +208,82 @@ internal class EnforcementRuntime private constructor(private val context: Conte
         scope.launch(Dispatchers.Main.immediate) {
             enforcer.reconcile()
             publishLockHealth()
+            validateOverrideActivity()
+        }
+    }
+
+    private fun launchLocalOverride() {
+        val token = java.util.UUID.randomUUID().toString()
+        overrideToken = token
+        overrideLease = LocalOverrideLease(enforcer.ceremonyExpiresAt() ?: SystemClock.elapsedRealtime(), SystemClock::elapsedRealtime)
+        overrideSurface = enforcer.surface
+        runCatching {
+            context.startActivity(Intent(context, SecurityKeyOverrideActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("ceremony", token))
+        }.onFailure { cancelLocalOverride(token) }
+    }
+
+    /** Called only after the opaque Activity has drawn its first frame. */
+    fun claimLocalOverride(token: String, activity: SecurityKeyOverrideActivity): Long? {
+        val revision = enforcer.ceremonyRevision ?: return null
+        if (overrideToken != token || !activity.contained() || !enforcer.ceremonyValid(revision)) return null
+        overrideActivity = activity
+        overlay.remove()
+        enforcer.reconcile()
+        return revision.takeIf { enforcer.ceremonyRevision == it }
+    }
+
+    fun localOverrideValid(token: String, revision: Long): Boolean =
+        overrideToken == token && overrideActivity?.contained() == true && enforcer.ceremonyValid(revision)
+
+    fun cancelLocalOverride(token: String) {
+        if (overrideToken != token) return
+        val activity = overrideActivity
+        overrideActivity = null
+        overrideLease?.revoke()
+        overrideLease = null
+        overrideToken = null
+        enforcer.cancelCeremony()
+        publishLockHealth()
+        activity?.finish()
+    }
+
+    private fun validateOverrideActivity() {
+        if (enforcer.ceremonyRevision == null) {
+            val activity = overrideActivity
+            overrideActivity = null
+            overrideLease?.revoke()
+            overrideLease = null
+            overrideToken = null
+            activity?.finish()
+        }
+    }
+
+    suspend fun syncLocalAuthorization(identity: EnrollmentIdentity,
+        authorization: LocalLockAuthorization) = lockUpdates.withLock {
+        val previous = store.localLockAuthorization()
+        if (store.syncLocalLockAuthorization(identity, authorization) && previous != authorization) withContext(Dispatchers.Main.immediate) {
+            overrideToken?.let(::cancelLocalOverride)
+        }
+    }
+
+    internal suspend fun completeLocalOverride(token: String, revision: Long,
+        identity: EnrollmentIdentity,
+        authorization: LocalLockAuthorization,
+        attempt: LocalWebAuthnAttempt, assertion: String): Boolean = lockUpdates.withLock {
+        withContext(Dispatchers.Main.immediate) {
+            if (!localOverrideValid(token, revision) || !attempt.verify(assertion)) return@withContext false
+            // Prevent cancellation between durable audit and boot persistence.
+            withContext(NonCancellable) commit@{
+                val lease = overrideLease ?: return@commit false
+                if (!store.overrideLocalLock(identity, revision, authorization, lease)) return@commit false
+                enforcer.committed(store.lockStateFlow.first())
+                publishLockHealth()
+                LockNotification.cancel(context)
+                context.sendBroadcast(Intent("com.vidi.android.UNLOCK").setPackage(context.packageName))
+                runCatching { HeartbeatWorker.triggerNow(context) }
+                true
+            }
         }
     }
 
@@ -189,7 +299,8 @@ internal class EnforcementRuntime private constructor(private val context: Conte
     private fun publishLockHealth() {
         val next = lockHealth().copy(
             applied_revision = enforcer.state.revision.coerceAtLeast(0),
-            active = enforcer.state.lockedUntil != null,
+            active = enforcer.state.effectiveLocked,
+            local_override_revision = enforcer.state.overrideRevision,
             accessibility_overlay_active = overlay.active() == SecureLockSurface.ACCESSIBILITY,
             application_overlay_active = overlay.active() == SecureLockSurface.APPLICATION,
             system_lock_succeeded = enforcer.systemLockSucceeded,
@@ -243,7 +354,7 @@ internal class EnforcementRuntime private constructor(private val context: Conte
 
     fun onAccessibilityForeground(packageName: String) {
         reconcileLock()
-        if (enforcer.state.lockedUntil != null) return
+        if (enforcer.state.effectiveLocked) return
         // Our ordinary blocker creates its own window transition, not an app switch.
         if (packageName == context.packageName && appBlocking.isShowingBlocker()) return
         foreground.onAccessibilityForeground(packageName)

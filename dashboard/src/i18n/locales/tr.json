@@ -1,5 +1,6 @@
 {
   "secure_lock": {
+    "locally_overridden": "Yerel olarak geçersiz kılındı",
     "securely_locked": "Güvenli biçimde kilitli",
     "pending": "Kilit işlemi bekleniyor",
     "degraded": "Kilitli · koruma kısıtlı",
