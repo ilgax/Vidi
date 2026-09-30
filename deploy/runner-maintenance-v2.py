@@ -98,11 +98,11 @@ def public_policy(config):
     content = "".join(f"{key}={config[key]}\n" for key in sorted(SETTINGS) if key in config)
     temp = POLICY.with_name(POLICY.name + f".{os.getpid()}.tmp")
     fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    # The service runs with UMask=0077, which would make the policy 0600 and
+    # unreadable by the unprivileged start hook. Set the mode explicitly.
     try:
+        os.fchmod(fd, 0o644)
         with os.fdopen(fd, "w") as out:
-            # The service runs with UMask=0077, which would make the policy
-            # 0600 and unreadable by the unprivileged start hook.
-            os.fchmod(out.fileno(), 0o644)
             out.write(content)
             out.flush()
             os.fsync(out.fileno())
