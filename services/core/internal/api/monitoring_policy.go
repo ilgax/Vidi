@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 func envInt(key string, def int) int {
@@ -118,6 +120,11 @@ func MustMarshal(v interface{}) []byte {
 func IsMaintenanceMode(ctx context.Context) (bool, error) {
 	var raw json.RawMessage
 	err := dbForContext(ctx).QueryRow(ctx, "SELECT value FROM system_settings WHERE key = 'maintenance_mode'").Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// The row is written the first time maintenance is toggled; until then
+		// it is off, as the maintenance API already reports.
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
