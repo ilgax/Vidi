@@ -201,6 +201,7 @@ import {acquireRefreshResource, currentResourceKey, useRefreshResource} from '..
 import {useWsStore} from '../stores/ws'
 import {useAuthStore} from '../stores/auth'
 import {useConfirm} from '../composables/useConfirm'
+import {greetingMessage} from '../greeting'
 import DnsActivityArea from '../components/charts/DnsActivityArea.vue'
 import StudentScreenTimeCard from '../components/StudentScreenTimeCard.vue'
 import DomainIcon from '../components/DomainIcon.vue'
@@ -250,11 +251,13 @@ const wsStore = useWsStore()
 const authStore = useAuthStore()
 const {t, locale} = useI18n()
 const isDev = computed(() => authStore.effectiveRole === 'dev')
+// Re-evaluated every minute so an open tab moves from morning to evening.
+const greetingNow = ref(new Date())
+const greetingClock = setInterval(() => { greetingNow.value = new Date() }, 60_000)
 const greeting = computed(() => {
-  const hour = new Date().getHours()
-  const part = hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'
-  const name = (authStore.impersonateUser ?? authStore.user)?.name?.trim()
-  return name ? t(`console.greeting_${part}_named`, {name}) : t(`console.greeting_${part}`)
+  const user = authStore.impersonateUser ?? authStore.user
+  const message = greetingMessage(greetingNow.value, user?.name, user?.id ?? '')
+  return t(message.key, message.params)
 })
 
 const studentCount = ref<number | null>(null)
@@ -610,6 +613,7 @@ function reconcileHomeReads() {studentsResource.fenceRead(); devicesResource.fen
 wsStore.on('reconcile', reconcileHomeReads); wsStore.on('resync_required', reconcileHomeReads)
 
 onUnmounted(() => {
+  clearInterval(greetingClock)
   homeDisposed = true; dnsRequestSerial++; dnsFeedResource.release(); stopDnsFeed(); dnsResource.release(); stopDnsSnapshot(); stopDnsLoading()
   pendingDnsEvents.clear(); dnsBuffer.length = 0
   wsStore.off('reconcile', reconcileHomeReads); wsStore.off('resync_required', reconcileHomeReads)
