@@ -740,16 +740,6 @@ def test_proxy_mdm_rate_limit_is_certificate_scoped_and_preserves_admin_api():
     assert "proxy_pass http://admin:8000" in admin_api
 
 
-def test_proxy_fix_issue_forbids_referrer_and_forwards_only_to_core():
-    proxy = render_proxy()
-    fix_issue = proxy.split("location /fix-issue/", 1)[1].split("}", 1)[0]
-    assert "proxy_pass http://core:8002" in fix_issue
-    assert "access_log off;" in fix_issue
-    assert "limit_req zone=api" not in fix_issue
-    assert "proxy_hide_header Referrer-Policy;" in fix_issue
-    assert "add_header Referrer-Policy 'no-referrer' always;" in fix_issue
-
-
 def test_proxy_routes_teacher_apis_to_their_owning_services():
     proxy = render_proxy()
 

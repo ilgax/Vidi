@@ -38,17 +38,5 @@ func sanitizeRequestPath(path string) string {
 	if strings.HasPrefix(path, profilePrefix) {
 		return profilePrefix + "<redacted>"
 	}
-	const prefix = "/fix-issue/"
-	if !strings.HasPrefix(path, prefix) {
-		return path
-	}
-
-	rest := strings.TrimPrefix(path, prefix)
-	if rest == "" || rest == "api" || strings.HasPrefix(rest, "api/") || rest == "static" || strings.HasPrefix(rest, "static/") {
-		return path
-	}
-	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
-		return prefix + "<redacted>" + rest[slash:]
-	}
-	return prefix + "<redacted>"
+	return path
 }
