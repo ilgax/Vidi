@@ -256,7 +256,7 @@ const isDev = computed(() => authStore.effectiveRole === 'dev')
 const greeting = computed(() => {
   const hour = new Date().getHours()
   const part = hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'
-  const name = authStore.user?.name?.trim()
+  const name = (authStore.impersonateUser ?? authStore.user)?.name?.trim()
   return name ? t(`console.greeting_${part}_named`, {name}) : t(`console.greeting_${part}`)
 })
 
