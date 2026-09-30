@@ -59,10 +59,14 @@ async function load() {
     // must not hide the device status and override controls.
     const [s, a, c] = await Promise.allSettled([api.get(`/teacher/devices/${props.deviceId}/relay`), api.get(`/teacher/devices/${props.deviceId}/network-activity`), api.get('/teacher/relay/config')])
     if (current !== generation) return
-    if (s.status === 'fulfilled') { status.value = s.value.data; override.value = s.value.data.desired.override }
-    if (a.status === 'fulfilled') activity.value = a.value.data
-    if (c.status === 'fulfilled' && c.value?.data) { config.value = {...c.value.data, certificate_days: c.value.data.certificate_days || 30, renew_before_days: c.value.data.renew_before_days || 7}; exclusions.value = config.value?.additional_excluded_domains.join('\n') ?? '' }
-    error.value = [s, a, c].some(result => result.status === 'rejected')
+    // Core wraps every JSON response in {data: ...}.
+    const payload = <T,>(result: PromiseSettledResult<{data: {data?: T}}>) => result.status === 'fulfilled' ? result.value.data?.data ?? null : null
+    const nextStatus = payload<RelayStatus>(s), nextActivity = payload<RelayActivity>(a), nextConfig = payload<RelayConfig>(c)
+    if (nextStatus?.desired) { status.value = nextStatus; override.value = nextStatus.desired.override }
+    if (nextActivity) activity.value = nextActivity
+    if (nextConfig) { config.value = {...nextConfig, certificate_days: nextConfig.certificate_days || 30, renew_before_days: nextConfig.renew_before_days || 7}; exclusions.value = (nextConfig.additional_excluded_domains ?? []).join('\n') }
+    error.value = !nextStatus?.desired || !nextActivity || !nextConfig
+  } catch { if (current === generation) error.value = true
   } finally { if (current === generation) busy.value = false }
 }
 async function saveOverride() { busy.value = true; error.value = false; try { await api.put(`/teacher/devices/${props.deviceId}/relay`, {override: override.value}); await load() } catch { error.value = true } finally { busy.value = false } }

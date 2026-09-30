@@ -6,7 +6,7 @@ import IOSRelayPanel from './components/IOSRelayPanel.vue'
 vi.mock('./api', () => ({default: {get: vi.fn(), put: vi.fn()}}))
 import api from './api'
 const config = {fleet_enabled: false, endpoint: 'https://relay.vidi.ilgax.dev/.well-known/masque/udp/{target_host}/{target_port}/', additional_excluded_domains: []}
-beforeEach(() => {vi.clearAllMocks(); vi.mocked(api.get).mockImplementation(async path => ({data: path.endsWith('network-activity') ? {source: 'unavailable', buckets: [], truncated: false} : path.endsWith('config') ? config : {desired: {mode: 'weaker', override: 'inherit'}, profile_state: 'missing', authentication: 'storage_key_unavailable', health: 'storage_key_unavailable', last_authenticated_at: null}}))})
+beforeEach(() => {vi.clearAllMocks(); vi.mocked(api.get).mockImplementation(async path => ({data: {data: path.endsWith('network-activity') ? {source: 'unavailable', buckets: [], truncated: false} : path.endsWith('config') ? config : {desired: {mode: 'weaker', override: 'inherit'}, profile_state: 'missing', authentication: 'storage_key_unavailable', health: 'storage_key_unavailable', last_authenticated_at: null}}}))})
 function mountPanel() {return mount(IOSRelayPanel, {props: {deviceId: 'fixture'}, global: {plugins: [createI18n({legacy: false, locale: 'en'})]}})}
 describe('Relay internal device panel', () => {
   it('renders and fetches diagnostics whenever the dev-only internal route mounts it', async () => {
@@ -37,7 +37,7 @@ describe('Relay internal device panel', () => {
   it('keeps device controls usable when activity is unavailable', async () => {
     vi.mocked(api.get).mockImplementation(async path => {
       if (path.endsWith('network-activity')) throw new Error('unavailable')
-      return {data: path.endsWith('config') ? config : {desired: {mode: 'weaker', override: 'enabled'}, profile_state: 'missing', authentication: 'dedicated_pkcs12', health: 'awaiting_first_activity', last_authenticated_at: null}}
+      return {data: {data: path.endsWith('config') ? config : {desired: {mode: 'weaker', override: 'enabled'}, profile_state: 'missing', authentication: 'dedicated_pkcs12', health: 'awaiting_first_activity', last_authenticated_at: null}}}
     })
     const panel = mountPanel(); await flushPromises()
     expect(panel.find('[role="alert"]').text()).toContain('Relay information or update unavailable')
@@ -50,5 +50,20 @@ describe('Relay internal device panel', () => {
     expect(endpoint.attributes('readonly')).toBeDefined()
     await panel.get('form').trigger('submit'); await flushPromises()
     expect(api.put).toHaveBeenCalledWith('/teacher/relay/config', expect.objectContaining({endpoint: config.endpoint}))
+  })
+  it('renders the exact response envelope Core returns', async () => {
+    // Captured from HandleGetRelay/HandleRelayActivity/HandleRelayConfig against the migrated schema.
+    const responses: Record<string, unknown> = {
+      relay: {data: {desired: {mode: 'awaiting_device_information', override: 'inherit', fleet_enabled: false}, profile_state: 'unknown', authentication: 'storage_key_unavailable', health: 'awaiting_device_information', last_authenticated_at: null, policy_state: 'unknown'}},
+      'network-activity': {data: {buckets: [], source: 'unavailable', truncated: false, window_hours: 24}},
+      config: {data: {additional_excluded_domains: [], fleet_enabled: false, endpoint: config.endpoint}},
+    }
+    vi.mocked(api.get).mockImplementation(async path => ({data: responses[path.split('/').pop()!]}))
+    const panel = mountPanel(); await flushPromises()
+    expect(panel.text()).not.toContain('Relay information or update unavailable')
+    expect(panel.text()).toContain('Waiting for DeviceInformation')
+    expect(panel.text()).toContain('Relay encrypted storage unavailable')
+    expect((panel.get('select').element as HTMLSelectElement).value).toBe('inherit')
+    expect(panel.text()).toContain('Global Relay configuration')
   })
 })
