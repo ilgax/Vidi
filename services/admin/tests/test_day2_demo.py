@@ -339,7 +339,7 @@ def test_android_day2_readiness_is_immediate_and_resumable():
     assert ".setContentIntent(fullScreenPendingIntent)" in lock_notification
     assert "HeartbeatWorker.triggerNow(applicationContext)" in messaging
     assert "deviceStore.lockStateFlow.collect" in lock_activity
-    assert "if (lockState.lockedUntil == null)" in lock_activity
+    assert "if (!lockState.effectiveLocked)" in lock_activity
     assert "clearLockStateAtRevision(revision)" in lock_activity
     assert "releaseLockScreen()" in lock_activity
     assert "establishTunnel(ipv6 = true, exclusions)" in vpn
@@ -347,7 +347,7 @@ def test_android_day2_readiness_is_immediate_and_resumable():
     assert "connectionState" in vpn
     assert ".setContentIntent(repairPendingIntent)" in vpn
     assert heartbeat.index("ApiClient.updateDeviceId(deviceId)") < heartbeat.index(
-        "ApiClient.api.checkin(body)"
+        "ApiClient.api.checkin(body, deviceId)"
     )
     assert 'requestBuilder.header("X-Device-ID", deviceId)' in api_client
     assert "resumeMonitoringIfReady" in activity

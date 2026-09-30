@@ -11,6 +11,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.vidi.android.data.api.AppBlockAttempt
 import com.vidi.android.data.api.AppBlockPolicy
+import com.vidi.android.data.api.LocalLockAuthorization
+import com.vidi.android.data.api.LocalLockOverrideEvent
+import com.vidi.android.worker.LocalOverrideLease
 import com.vidi.android.worker.AppBlockQuotaStore
 import com.vidi.android.worker.TrustedPolicyClock
 import com.vidi.android.worker.SecureLockMarkerStore
@@ -85,7 +88,10 @@ internal data class StoredLockState(
     val lockedUntil: String? = null,
     val message: String? = null,
     val imageUrl: String? = null,
-)
+    val overrideRevision: Long? = null,
+) {
+    val effectiveLocked: Boolean get() = lockedUntil != null && overrideRevision != revision
+}
 
 /**
  * Non-secret enrollment generation bound to the signed device credential.
@@ -144,6 +150,11 @@ class DeviceStore internal constructor(
         val LOCK_MESSAGE = stringPreferencesKey("lock_message")
         val LOCK_REVISION = longPreferencesKey("lock_revision")
         val DEV_SETTINGS_REVISION = androidx.datastore.preferences.core.longPreferencesKey("dev_settings_revision")
+        internal val LOCAL_LOCK_AUTHORIZATION = stringPreferencesKey("local_lock_authorization")
+        internal val LOCAL_OVERRIDE_REVISION = longPreferencesKey("local_override_revision")
+        internal val LOCAL_OVERRIDE_BINDING = stringPreferencesKey("local_override_binding")
+        internal val LOCAL_OVERRIDE_PENDING_EVENT = stringPreferencesKey("local_override_pending_event")
+        internal val LOCAL_OVERRIDE_EVENTS = stringPreferencesKey("local_override_events")
         val DEV_MODE = booleanPreferencesKey("dev_mode")
         val DEV_PORTAL_BLOCKED = booleanPreferencesKey("dev_portal_blocked")
         val BYPASS_BLOCKING = booleanPreferencesKey("bypass_blocking")
@@ -208,6 +219,9 @@ class DeviceStore internal constructor(
                 prefs[STEALTH_MODE] = false
                 prefs.remove(HIDDEN_SCREEN_TIME_PACKAGES)
             }
+            if (prefs[DEVICE_ID] != deviceId || prefs[ENROLLMENT_GENERATION] != generation) {
+                invalidateLocalOverride(prefs)
+            }
             prefs[DEVICE_ID] = deviceId
             // The server is the sole source of the enrollment instance
             // identifier. Never invent one locally.
@@ -230,6 +244,7 @@ class DeviceStore internal constructor(
         if (generation.isEmpty()) return
         dataStore.edit { prefs ->
             if (!prefs[DEVICE_ID].isNullOrEmpty()) {
+                if (prefs[ENROLLMENT_GENERATION] != generation) invalidateLocalOverride(prefs)
                 prefs[ENROLLMENT_GENERATION] = generation
             }
         }
@@ -296,7 +311,7 @@ class DeviceStore internal constructor(
                     (state.lockedUntil != null) != (current.lockedUntil != null)) -> {
                     result = LockStateUpdateResult(LockStateUpdateStatus.UNCHANGED, current)
                 }
-                state.revision == current.revision && state == current -> {
+                state.revision == current.revision && state == current.copy(overrideRevision = null) -> {
                     result = LockStateUpdateResult(LockStateUpdateStatus.UNCHANGED, current)
                 }
                 else -> {
@@ -304,7 +319,7 @@ class DeviceStore internal constructor(
                     // store write is interrupted, readLockState recovers this revision.
                     secureLockMarker?.commit(state)
                     writeLockState(prefs, state)
-                    result = LockStateUpdateResult(LockStateUpdateStatus.APPLIED, state)
+                    result = LockStateUpdateResult(LockStateUpdateStatus.APPLIED, readLockState(prefs))
                 }
             }
         }
@@ -485,6 +500,7 @@ class DeviceStore internal constructor(
     internal suspend fun clearLockForAuthoritativeUnenrollment() {
         secureLockMarker?.clearForAuthoritativeUnenrollment()
         dataStore.edit { prefs ->
+            invalidateLocalOverride(prefs)
             prefs[LOCK_REVISION] = UNENROLLED_LOCK_REVISION
             prefs.remove(LOCKED_UNTIL)
             prefs.remove(LOCK_IMAGE_URL)
@@ -495,6 +511,7 @@ class DeviceStore internal constructor(
     suspend fun clear() {
         dataStore.edit { prefs ->
             val lock = readLockState(prefs)
+            invalidateLocalOverride(prefs)
             prefs.clear()
             // Enrollment teardown is not an authenticated newer Unlock revision.
             writeLockState(prefs, lock)
@@ -504,12 +521,146 @@ class DeviceStore internal constructor(
         appContext?.let { MediaActivityStore(it).clear() }
     }
 
-    private fun readLockState(prefs: Preferences): StoredLockState = recoverSecureLockState(StoredLockState(
-        revision = prefs[LOCK_REVISION] ?: 0L,
-        lockedUntil = prefs[LOCKED_UNTIL],
-        message = prefs[LOCK_MESSAGE],
-        imageUrl = prefs[LOCK_IMAGE_URL],
-    ), secureLockMarker?.read())
+    private val localJson = Json { ignoreUnknownKeys = true }
+
+    private fun enrollmentBinding(prefs: Preferences): String? {
+        val token = prefs[DEVICE_ID]?.takeIf { it.isNotEmpty() } ?: return null
+        val generation = prefs[ENROLLMENT_GENERATION]?.takeIf { it.isNotEmpty() } ?: return null
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest("$token\n$generation".toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun invalidateLocalOverride(prefs: MutablePreferences) {
+        secureLockMarker?.invalidateOverride()
+        prefs.remove(LOCAL_LOCK_AUTHORIZATION)
+        prefs.remove(LOCAL_OVERRIDE_REVISION)
+        prefs.remove(LOCAL_OVERRIDE_BINDING)
+        prefs.remove(LOCAL_OVERRIDE_EVENTS)
+        prefs.remove(LOCAL_OVERRIDE_PENDING_EVENT)
+    }
+
+    internal suspend fun localLockAuthorization(): LocalLockAuthorization? {
+        val prefs = dataStore.data.first()
+        return prefs[LOCAL_LOCK_AUTHORIZATION]?.let {
+            runCatching { localJson.decodeFromString<LocalLockAuthorization>(it) }.getOrNull()
+        }?.takeIf { it.enrollment_generation == prefs[ENROLLMENT_GENERATION] && !prefs[DEVICE_ID].isNullOrEmpty() }
+    }
+
+    internal suspend fun syncLocalLockAuthorization(
+        identity: EnrollmentIdentity,
+        authorization: LocalLockAuthorization,
+    ): Boolean {
+        var accepted = false
+        dataStore.edit { prefs ->
+            if (prefs[DEVICE_ID] != identity.token || prefs[ENROLLMENT_GENERATION] != identity.generation ||
+                authorization.enrollment_generation != identity.generation || authorization.version < 0) return@edit
+            val previous = prefs[LOCAL_LOCK_AUTHORIZATION]?.let {
+                runCatching { localJson.decodeFromString<LocalLockAuthorization>(it) }.getOrNull()
+            }
+            if (previous != null && previous.version > authorization.version) return@edit
+            prefs[LOCAL_LOCK_AUTHORIZATION] = localJson.encodeToString(authorization)
+            accepted = true
+        }
+        return accepted
+    }
+
+    /** Stage the audit before the bound release, without changing teacher lock intent. */
+    internal suspend fun overrideLocalLock(
+        identity: EnrollmentIdentity,
+        revision: Long,
+        authorization: LocalLockAuthorization,
+        lease: LocalOverrideLease,
+    ): Boolean {
+        var accepted = false
+        dataStore.edit { prefs ->
+            val state = readLockState(prefs)
+            if (!state.effectiveLocked || state.revision != revision ||
+                prefs[DEVICE_ID] != identity.token || prefs[ENROLLMENT_GENERATION] != identity.generation ||
+                prefs[LOCAL_LOCK_AUTHORIZATION] != localJson.encodeToString(authorization)) return@edit
+            val verifier = authorization.verifier ?: return@edit
+            if (enrollmentBinding(prefs) == null) return@edit
+            val events = pendingLocalOverrides(prefs)
+            // Never drop an unaudited success to make room for another one.
+            if (events.size >= 256) return@edit
+            val event = LocalLockOverrideEvent(
+                java.util.UUID.randomUUID().toString(), identity.generation, revision,
+                verifier.credential_reference, authorization.version, Instant.now().toString(),
+            )
+            prefs[LOCAL_OVERRIDE_PENDING_EVENT] = localJson.encodeToString(event)
+            accepted = true
+        }
+        if (accepted) dataStore.edit { prefs ->
+            val state = readLockState(prefs)
+            if (prefs[DEVICE_ID] != identity.token || prefs[ENROLLMENT_GENERATION] != identity.generation ||
+                state.revision != revision || !state.effectiveLocked ||
+                prefs[LOCAL_LOCK_AUTHORIZATION] != localJson.encodeToString(authorization)) {
+                accepted = false
+                return@edit
+            }
+            val binding = requireNotNull(enrollmentBinding(prefs))
+            accepted = lease.commit {
+                // Audit is already durable. If this credential write is interrupted,
+                // the bound DP override recovers it without losing the audit event.
+                secureLockMarker?.let { check(it.overrideCurrent(revision, binding)) { "Cannot persist local override for boot" } }
+                prefs[LOCAL_OVERRIDE_REVISION] = revision
+                prefs[LOCAL_OVERRIDE_BINDING] = binding
+                prefs[LOCAL_OVERRIDE_EVENTS] = localJson.encodeToString(pendingLocalOverrides(prefs))
+                prefs.remove(LOCAL_OVERRIDE_PENDING_EVENT)
+            }
+        }
+        if (!accepted) dataStore.edit { it.remove(LOCAL_OVERRIDE_PENDING_EVENT) }
+        return accepted
+    }
+
+    private fun pendingLocalOverrides(prefs: Preferences): List<LocalLockOverrideEvent> {
+        val committed = prefs[LOCAL_OVERRIDE_EVENTS]?.let {
+            runCatching { localJson.decodeFromString<List<LocalLockOverrideEvent>>(it) }.getOrNull()
+        }.orEmpty()
+        val pending = prefs[LOCAL_OVERRIDE_PENDING_EVENT]?.let {
+            runCatching { localJson.decodeFromString<LocalLockOverrideEvent>(it) }.getOrNull()
+        }
+        val marker = secureLockMarker?.read()
+        // Recover an interrupted credential write only after the bound boot
+        // marker proves the success committed. A staged attempt is never uploaded.
+        val success = pending?.takeIf {
+            (marker?.overrideRevision == it.lock_revision && marker.enrollmentBinding == enrollmentBinding(prefs)) ||
+                (prefs[LOCAL_OVERRIDE_REVISION] == it.lock_revision && prefs[LOCAL_OVERRIDE_BINDING] == enrollmentBinding(prefs))
+        }
+        return (committed + listOfNotNull(success)).distinctBy { it.client_event_id }
+    }
+
+    internal suspend fun pendingLocalOverrides(): List<LocalLockOverrideEvent> =
+        pendingLocalOverrides(dataStore.data.first()).take(10)
+
+    internal suspend fun acknowledgeLocalOverrides(ids: List<String>) {
+        dataStore.edit { prefs ->
+            val remaining = pendingLocalOverrides(prefs).filterNot { it.client_event_id in ids }
+            prefs[LOCAL_OVERRIDE_EVENTS] = localJson.encodeToString(remaining)
+            // Recover once into the normal queue; remove an acknowledged staged success.
+            val pending = prefs[LOCAL_OVERRIDE_PENDING_EVENT]?.let {
+                runCatching { localJson.decodeFromString<LocalLockOverrideEvent>(it) }.getOrNull()
+            }
+            if (pending?.client_event_id in ids || remaining.any { it.client_event_id == pending?.client_event_id }) {
+                prefs.remove(LOCAL_OVERRIDE_PENDING_EVENT)
+            }
+        }
+    }
+
+    private fun readLockState(prefs: Preferences): StoredLockState {
+        val state = recoverSecureLockState(StoredLockState(
+            revision = prefs[LOCK_REVISION] ?: 0L,
+            lockedUntil = prefs[LOCKED_UNTIL],
+            message = prefs[LOCK_MESSAGE],
+            imageUrl = prefs[LOCK_IMAGE_URL],
+        ), secureLockMarker?.read())
+        val binding = enrollmentBinding(prefs)
+        val marker = secureLockMarker?.read()
+        val bootOverride = marker?.overrideRevision?.takeIf { marker.enrollmentBinding == binding && binding != null }
+        val overridden = (bootOverride ?: prefs[LOCAL_OVERRIDE_REVISION])?.takeIf {
+            binding != null && (bootOverride != null || prefs[LOCAL_OVERRIDE_BINDING] == binding) && it == state.revision
+        }
+        return state.copy(overrideRevision = overridden)
+    }
 
     private fun writeLockState(prefs: MutablePreferences, state: StoredLockState) {
         prefs[LOCK_REVISION] = state.revision

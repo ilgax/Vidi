@@ -1,5 +1,6 @@
 {
   "secure_lock": {
+    "locally_overridden": "Locally overridden",
     "securely_locked": "Securely locked",
     "pending": "Lock pending",
     "degraded": "Locked · degraded",
