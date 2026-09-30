@@ -32,7 +32,8 @@ func TestScreenTimeHistoryPostgres(t *testing.T) {
         captured_at timestamptz, completed_at timestamptz, device_timezone text,
         total_foreground_ms bigint, expires_at timestamptz, failure_code text);
         CREATE TEMP TABLE screen_time_entries (request_id uuid REFERENCES screen_time_requests(id) ON DELETE CASCADE,
-        package_name text, app_label text, foreground_ms bigint, app_category integer);`)
+        package_name text, app_label text, foreground_ms bigint, app_category integer);
+        CREATE TEMP TABLE dev_device_state (device_id uuid PRIMARY KEY, desired jsonb NOT NULL);`)
 	require.NoError(t, err)
 	t.Setenv("SCHOOL_TIMEZONE", "Europe/Istanbul")
 	now := time.Date(2026, time.September, 10, 12, 0, 0, 0, time.UTC)
@@ -66,6 +67,32 @@ func TestScreenTimeHistoryPostgres(t *testing.T) {
 		require.Equal(t, 7, *reports[0].Entries[0].AppCategory)
 		require.NotNil(t, reports[0].DayStart)
 	}
+	// Stealth mode hides the selected packages from every teacher read,
+	// including reports captured before the package was hidden.
+	_, err = pool.Exec(ctx, `INSERT INTO screen_time_entries VALUES ($1,'hidden.app','Hidden',30000,1)`, latest)
+	require.NoError(t, err)
+	packages := func() []string {
+		start, err := screenTimeWindowStart("today", now)
+		require.NoError(t, err)
+		reports, err := readScreenTimeHistory(ctx, device, start, now)
+		require.NoError(t, err)
+		entries, err := readScreenTimeEntries(ctx, latest)
+		require.NoError(t, err)
+		require.Len(t, reports[0].Entries, len(entries))
+		names := []string{}
+		for _, entry := range entries {
+			names = append(names, entry.PackageName)
+		}
+		return names
+	}
+	require.ElementsMatch(t, []string{"arbitrary.app", "hidden.app"}, packages())
+	_, err = pool.Exec(ctx, `INSERT INTO dev_device_state VALUES ($1, '{"dev_mode":false,"bypass_blocking":false,"stealth_mode":false,"hidden_packages":["hidden.app"]}')`, device)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"arbitrary.app", "hidden.app"}, packages()) // Stealth off: nothing hidden.
+	_, err = pool.Exec(ctx, `UPDATE dev_device_state SET desired = jsonb_set(desired, '{stealth_mode}', 'true') WHERE device_id = $1`, device)
+	require.NoError(t, err)
+	require.Equal(t, []string{"arbitrary.app"}, packages())
+
 	require.NoError(t, CleanupScreenTime(ctx, now))
 	var kept int
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM screen_time_requests WHERE device_id=$1`, device).Scan(&kept))

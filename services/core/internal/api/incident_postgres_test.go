@@ -132,6 +132,7 @@ func (f incidentFixture) request(method, path, body, role string, user uuid.UUID
 	router.Get("/api/teacher/incidents/counts", HandleIncidentCounts)
 	router.Get("/api/teacher/incidents/{id}", HandleIncidentDetail)
 	router.Post("/api/teacher/incidents/{id}/acknowledge", HandleIncidentAcknowledge)
+	router.Delete("/api/teacher/incidents/{id}", HandleIncidentDelete)
 	router.Get("/api/teacher/system-incidents", HandleIncidentList)
 	router.Get("/api/teacher/system-incidents/{id}", HandleIncidentDetail)
 	router.Put("/api/teacher/incidents/preferences/{type}", HandleIncidentPreference)
@@ -142,6 +143,47 @@ func (f incidentFixture) request(method, path, body, role string, user uuid.UUID
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestIncidentDeleteHidesAcknowledgedIncidentUntilItHappensAgain(t *testing.T) {
+	f := newIncidentFixture(t)
+	now := time.Now().UTC()
+	o := IncidentObservation{Type: "vpn_offline", DeviceID: &f.device, StudentID: &f.student, At: now, Impacted: true}
+	id := f.observe(t, o)
+	for minute := 1; minute <= 15; minute++ {
+		o.At = now.Add(time.Duration(minute) * time.Minute)
+		f.observe(t, o)
+	}
+	path := "/api/teacher/incidents/" + id.String()
+	listed := func() bool {
+		rec := f.request("GET", "/api/teacher/incidents", "", "teacher", f.teacher)
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+		return strings.Contains(rec.Body.String(), id.String())
+	}
+	require.True(t, listed())
+
+	rec := f.request("DELETE", path, "", "teacher", f.teacher)
+	require.Equal(t, http.StatusConflict, rec.Code, "only acknowledged incidents can be deleted")
+	rec = f.request("DELETE", path, "", "teacher", f.other)
+	require.Equal(t, http.StatusNotFound, rec.Code, "other teachers cannot reach the incident")
+
+	rec = f.request("POST", path+"/acknowledge", "", "teacher", f.teacher)
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	rec = f.request("DELETE", path, "", "teacher", f.teacher)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	require.False(t, listed())
+	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM incidents WHERE id=$1", id), "the incident itself is kept")
+
+	o.Healthy = true
+	o.At = now.Add(16 * time.Minute)
+	f.observe(t, o)
+	require.False(t, listed(), "recovering does not bring it back")
+	o.Healthy = false
+	for minute := 17; minute <= 32; minute++ {
+		o.At = now.Add(time.Duration(minute) * time.Minute)
+		require.Equal(t, id, f.observe(t, o))
+	}
+	require.True(t, listed(), "a new occurrence brings it back")
 }
 
 func TestIncidentsPostgresLifecycle(t *testing.T) {

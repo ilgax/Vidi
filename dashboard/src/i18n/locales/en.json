@@ -1357,6 +1357,8 @@
     "occurrences": "{count} interruptions",
     "acknowledge": "Acknowledge",
     "details": "Open details",
+    "delete": "Delete",
+    "delete_confirm": "Delete this alert from your list? It comes back if the problem happens again.",
     "previous": "Previous",
     "next": "Next",
     "retention": "Completed activity is kept for 30 days. Acknowledging an incident does not resolve it.",

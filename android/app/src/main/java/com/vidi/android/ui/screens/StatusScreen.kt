@@ -33,6 +33,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -454,124 +459,130 @@ internal fun StatusLayout(
     onFocusTap: () -> Unit,
 ) {
     val palette = LocalVidiPalette.current
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 22.dp, vertical = 18.dp),
-    ) {
-        Reveal {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                VidiMark(size = 36.dp)
-                Spacer(Modifier.width(10.dp))
-                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // The motivation image takes whatever height is left, so a healthy
+        // device fits on one screen; the page only scrolls when the
+        // checklist needs more room than the image's minimum leaves.
+        FitToViewport(
+            viewportHeight = maxHeight,
+            verticalPadding = 36.dp,
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 18.dp),
+        ) {
+            Reveal {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    VidiMark(size = 36.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall)
+                }
             }
-        }
-        Spacer(Modifier.height(30.dp))
+            Spacer(Modifier.height(30.dp))
 
-        if (!isEnrolled) {
-            Reveal(60) {
-                Column {
-                    Text(stringResource(R.string.welcome_title), style = MaterialTheme.typography.displaySmall)
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        stringResource(R.string.welcome_subtitle),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = palette.muted,
-                    )
-                }
-            }
-            Spacer(Modifier.height(24.dp))
-            Reveal(120) {
-                Button(
-                    onClick = onNavigateToEnroll,
-                    modifier = Modifier.fillMaxWidth().height(58.dp),
-                ) {
-                    Text(stringResource(R.string.enroll_device), style = MaterialTheme.typography.titleMedium)
-                }
-            }
-            Spacer(Modifier.height(24.dp))
-            Reveal(180) {
-                FocusCard(onTap = onFocusTap)
-            }
-        } else {
-            val issues = checks.filterNot { it.healthy }
-            val (dotColor, statusText) =
-                if (!vpnConnected) {
-                    palette.muted to stringResource(R.string.status_monitoring_paused)
-                } else {
-                    when (dnsStatus) {
-                        "active" -> palette.success to stringResource(R.string.status_active)
-                        "silent" -> palette.attention to stringResource(R.string.status_silent)
-                        "degraded" -> palette.danger to stringResource(R.string.status_degraded)
-                        else -> palette.muted to stringResource(R.string.status_monitoring)
-                    }
-                }
-            val (title, subtitle) = when {
-                !vpnConnected -> R.string.status_title_paused to R.string.status_subtitle_paused
-                issues.isEmpty() -> R.string.status_title_protected to R.string.status_subtitle_protected
-                else -> R.string.status_title_attention to R.string.status_subtitle_attention
-            }
-
-            Reveal(60) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusDot(color = dotColor, pulse = vpnConnected, size = 10.dp)
+            if (!isEnrolled) {
+                Reveal(60) {
+                    Column {
+                        Text(stringResource(R.string.welcome_title), style = MaterialTheme.typography.displaySmall)
+                        Spacer(Modifier.height(10.dp))
                         Text(
-                            statusText,
-                            style = MaterialTheme.typography.labelMedium,
+                            stringResource(R.string.welcome_subtitle),
+                            style = MaterialTheme.typography.bodyLarge,
                             color = palette.muted,
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Crossfade(targetState = title, label = "status-title") { resource ->
-                        Text(stringResource(resource), style = MaterialTheme.typography.displaySmall)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        stringResource(subtitle),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = palette.muted,
-                    )
                 }
-            }
-
-            if (shouldShowMonitoringAction(true, vpnConnected)) {
-                Spacer(Modifier.height(22.dp))
-                Reveal(100) {
+                Spacer(Modifier.height(24.dp))
+                Reveal(120) {
                     Button(
-                        onClick = onStartMonitoring,
+                        onClick = onNavigateToEnroll,
                         modifier = Modifier.fillMaxWidth().height(58.dp),
                     ) {
-                        Text(stringResource(R.string.enable_monitoring_vpn), style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.enroll_device), style = MaterialTheme.typography.titleMedium)
                     }
+                }
+                Spacer(Modifier.height(24.dp))
+                Box(Modifier.layoutId(FocusSlot)) {
+                    Reveal(180) { FocusCard(onTap = onFocusTap) }
+                }
+            } else {
+                val issues = checks.filterNot { it.healthy }
+                val (dotColor, statusText) =
+                    if (!vpnConnected) {
+                        palette.muted to stringResource(R.string.status_monitoring_paused)
+                    } else {
+                        when (dnsStatus) {
+                            "active" -> palette.success to stringResource(R.string.status_active)
+                            "silent" -> palette.attention to stringResource(R.string.status_silent)
+                            "degraded" -> palette.danger to stringResource(R.string.status_degraded)
+                            else -> palette.muted to stringResource(R.string.status_monitoring)
+                        }
+                    }
+                val (title, subtitle) = when {
+                    !vpnConnected -> R.string.status_title_paused to R.string.status_subtitle_paused
+                    issues.isEmpty() -> R.string.status_title_protected to R.string.status_subtitle_protected
+                    else -> R.string.status_title_attention to R.string.status_subtitle_attention
+                }
+
+                Reveal(60) {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StatusDot(color = dotColor, pulse = vpnConnected, size = 10.dp)
+                            Text(
+                                statusText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.muted,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Crossfade(targetState = title, label = "status-title") { resource ->
+                            Text(stringResource(resource), style = MaterialTheme.typography.displaySmall)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            stringResource(subtitle),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = palette.muted,
+                        )
+                    }
+                }
+
+                if (shouldShowMonitoringAction(true, vpnConnected)) {
+                    Spacer(Modifier.height(22.dp))
+                    Reveal(100) {
+                        Button(
+                            onClick = onStartMonitoring,
+                            modifier = Modifier.fillMaxWidth().height(58.dp),
+                        ) {
+                            Text(stringResource(R.string.enable_monitoring_vpn), style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(22.dp))
+                Reveal(160) { ChecksCard(checks) }
+                Spacer(Modifier.height(22.dp))
+                Box(Modifier.layoutId(FocusSlot)) {
+                    Reveal(220) { FocusCard(onTap = onFocusTap) }
                 }
             }
 
-            Spacer(Modifier.height(22.dp))
-            Reveal(160) { ChecksCard(checks) }
-            Spacer(Modifier.height(22.dp))
-            Reveal(220) {
-                FocusCard(onTap = onFocusTap)
+            Spacer(Modifier.height(28.dp))
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    stringResource(R.string.device_id_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.muted.copy(alpha = 0.7f),
+                )
+                Text(
+                    DeviceIdDisplayPolicy.compact(deviceId ?: stringResource(R.string.unassigned)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                )
             }
+            Spacer(Modifier.height(12.dp))
         }
-
-        Spacer(Modifier.height(28.dp))
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                stringResource(R.string.device_id_label),
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.muted.copy(alpha = 0.7f),
-            )
-            Text(
-                DeviceIdDisplayPolicy.compact(deviceId ?: stringResource(R.string.unassigned)),
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.muted,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-            )
-        }
-        Spacer(Modifier.height(12.dp))
     }
 }
 
@@ -582,16 +593,61 @@ internal data class ProtectionCheck(
     val onRepair: (() -> Unit)? = null,
 )
 
+private object FocusSlot
+
+/**
+ * Stacks its children like a Column and gives the child tagged with
+ * [FocusSlot] the height left in the viewport, clamped between a readable
+ * minimum and the height at which the image would fill the width.
+ */
+@Composable
+private fun FitToViewport(
+    viewportHeight: Dp,
+    verticalPadding: Dp,
+    modifier: Modifier = Modifier,
+    minFlexibleHeight: Dp = 180.dp,
+    content: @Composable () -> Unit,
+) {
+    Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val loose = Constraints(maxWidth = width)
+        val flexIndex = measurables.indexOfFirst { it.layoutId == FocusSlot }
+        val placeables = arrayOfNulls<Placeable>(measurables.size)
+        measurables.forEachIndexed { index, measurable ->
+            if (index != flexIndex) placeables[index] = measurable.measure(loose)
+        }
+        if (flexIndex >= 0) {
+            val used = placeables.sumOf { it?.height ?: 0 }
+            val remaining = viewportHeight.roundToPx() - verticalPadding.roundToPx() - used
+            val widest = (width * FOCUS_MAX_WIDTH_FRACTION / FOCUS_ASPECT).toInt()
+            val minimum = minOf(minFlexibleHeight.roundToPx(), widest)
+            val height = remaining.coerceIn(minimum, widest)
+            placeables[flexIndex] = measurables[flexIndex].measure(Constraints.fixed(width, height))
+        }
+        val total = placeables.sumOf { it!!.height }
+        layout(width, total) {
+            var y = 0
+            placeables.forEach { placeable ->
+                placeable!!.placeRelative(0, y)
+                y += placeable.height
+            }
+        }
+    }
+}
+
+private const val FOCUS_ASPECT = 0.683f
+private const val FOCUS_MAX_WIDTH_FRACTION = 0.82f
+
 /** The student's motivation image; ten quick taps open the diagnostics portal. */
 @Composable
 private fun FocusCard(onTap: () -> Unit) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Image(
             painter = painterResource(id = R.drawable.focus_image),
             contentDescription = stringResource(R.string.content_desc_focus),
             modifier = Modifier
-                .fillMaxWidth(0.74f)
-                .aspectRatio(0.683f)
+                .fillMaxHeight()
+                .aspectRatio(FOCUS_ASPECT, matchHeightConstraintsFirst = true)
                 .shadow(18.dp, RoundedCornerShape(24.dp), clip = false)
                 .clip(RoundedCornerShape(24.dp))
                 .clickable(
