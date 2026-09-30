@@ -117,8 +117,8 @@ func TestIOSDNSPostgresPlatformSnapshotsAndDeviceReceipt(t *testing.T) {
 	// Auto-enrollment also retains a receipt independent of the deletable token.
 	var id uuid.UUID
 	require.NoError(t, pool.QueryRow(ctx, "SELECT pre_device_id FROM enrollment_tokens WHERE token='ios'").Scan(&id))
-	owner, ok := tryAutoEnroll(ctx, id)
-	require.True(t, ok)
+	owner, err := tryAutoEnroll(ctx, id)
+	require.NoError(t, err)
 	require.Equal(t, student, owner)
 	_, err = pool.Exec(ctx, "DELETE FROM enrollment_tokens WHERE token='ios'")
 	require.NoError(t, err)
@@ -195,8 +195,8 @@ func TestIOSDNSPostgresPlatformSnapshotsAndDeviceReceipt(t *testing.T) {
 	require.Equal(t, expected[:], hash)
 	require.Len(t, nonce, 32)
 	require.NotContains(t, storedSnapshot, secret)
-	_, autoV2 := tryAutoEnroll(ctx, v2ID)
-	require.False(t, autoV2, "DNS v2 must wait for authoritative MDM enrollment")
+	_, autoV2Err := tryAutoEnroll(ctx, v2ID)
+	require.ErrorIs(t, autoV2Err, pgx.ErrNoRows, "DNS v2 must wait for authoritative MDM enrollment")
 	cert = identityCertFor(t, v2ID)
 	require.NoError(t, handleAuthenticate(ctx, "v2-ipad"))
 	var deviceHash []byte

@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import audit
+from app.core.ownership import hold_teacher_ownership
 from app.core.security import verify_token
 from app.database import get_session
 from app.models.device import Device
@@ -47,9 +48,7 @@ async def get_current_user(
         raise _CREDENTIALS_EXCEPTION
 
     if user.role == "teacher":
-        from app.core.student_transfer import lock_teacher_ownership
-
-        await lock_teacher_ownership(session, user.id)
+        await hold_teacher_ownership(session, user.id)
 
     request.state.auth_user = user
 
@@ -80,10 +79,7 @@ async def get_current_user(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only teachers can be impersonated",
             )
-        if target.role == "teacher":
-            from app.core.student_transfer import lock_teacher_ownership
-
-            await lock_teacher_ownership(session, target.id)
+        await hold_teacher_ownership(session, target.id)
         logger.warning("Dev %s impersonating user %s", user.id, impersonate_id)
         await audit(
             session,
@@ -94,8 +90,9 @@ async def get_current_user(
             details={"impersonated_role": target.role},
         )
         await session.commit()
-        if target.role == "teacher":
-            await lock_teacher_ownership(session, target.id)
+        # No-op for a pinned request session; re-takes the transaction-scoped
+        # fallback gate that the commit above released.
+        await hold_teacher_ownership(session, target.id)
         return target
 
     return user

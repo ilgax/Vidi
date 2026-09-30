@@ -318,18 +318,6 @@ func main() {
 	// Enrollment — no auth; short-lived token is the credential
 	r.Post("/api/mdm/enroll", api.WithRateLimit(api.RateLimitIP(enrollLimiter), api.HandleEnroll))
 
-	// Public Fix Issue page + device-scoped repair API. The browser's repair
-	// token is the only credential; NanoMDM stays server-side. Rate limiting
-	// is keyed on the repair token or its path.
-	repairLimiter := api.NewDeviceRateLimiter(10, 20)
-	r.Get("/fix-issue/static/{asset}", api.HandleFixIssueStatic)
-	r.Group(func(r chi.Router) {
-		r.Use(api.RateLimitRepairToken(repairLimiter))
-		r.Get("/fix-issue/{token}", api.HandleFixIssuePage)
-		r.Post("/fix-issue/api/jobs", api.HandleFixIssueCreateJob)
-		r.Get("/fix-issue/api/jobs/{id}", api.HandleFixIssueGetJob)
-	})
-
 	r.Get("/api/ws", api.HandleWebSocket)
 
 	sentryMiddleware := sentryhttp.New(sentryhttp.Options{

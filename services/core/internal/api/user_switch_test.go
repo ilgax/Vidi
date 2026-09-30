@@ -573,3 +573,13 @@ func (r *userSwitchRows) Scan(dest ...any) error {
 func (r *userSwitchRows) Values() ([]any, error) { return nil, nil }
 func (r *userSwitchRows) RawValues() [][]byte    { return nil }
 func (r *userSwitchRows) Conn() *pgx.Conn        { return nil }
+
+func TestUserSwitchValidationErrorsAreTyped(t *testing.T) {
+	_, _, err := validateUserSwitchRequest(CheckinRequest{UserSwitchEvents: []UserSwitchEvent{{ClientEventID: "bad"}}}, time.Now())
+	if !isUserSwitchValidationError(err) {
+		t.Fatalf("payload error %v must map to 400", err)
+	}
+	if isUserSwitchValidationError(errors.New(`ERROR: invalid byte sequence for encoding "UTF8"`)) {
+		t.Fatal("a database error containing \"invalid\" must map to 503, not 400")
+	}
+}

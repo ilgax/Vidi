@@ -17,6 +17,7 @@ import (
 	"core/internal/intel"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/net/publicsuffix"
 )
@@ -182,13 +183,19 @@ func processDnsLogEntryWithMessageID(
 			"SELECT student_id, platform FROM devices WHERE id = $1 AND removed_at IS NULL", deviceID,
 		).Scan(&device.studentID, &device.platform)
 
-		if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
 			// Device not found — attempt auto-enrollment
-			autoStudentID, autoEnrolled := tryAutoEnroll(ctx, deviceID)
-			if !autoEnrolled {
+			autoStudentID, autoErr := tryAutoEnroll(ctx, deviceID)
+			if errors.Is(autoErr, pgx.ErrNoRows) {
 				return resp, fmt.Errorf("%w: device not found", errPermanentDnsLog)
 			}
+			if autoErr != nil {
+				return resp, fmt.Errorf("auto-enroll dns device: %w", autoErr)
+			}
 			device = dnsDeviceIdentity{studentID: autoStudentID, platform: "ios"}
+		} else if err != nil {
+			// A database outage is retryable; only a missing device is permanent.
+			return resp, fmt.Errorf("resolve dns device: %w", err)
 		}
 		deviceToStudentCache.Store(deviceID, device)
 	}
@@ -686,7 +693,8 @@ func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, bool) {
+// tryAutoEnroll returns pgx.ErrNoRows when no eligible reservation exists.
+func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, error) {
 	var studentID uuid.UUID
 	now := time.Now()
 	err := dbForContext(ctx).QueryRow(ctx,
@@ -719,11 +727,11 @@ func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, bool) {
 	).Scan(&studentID)
 	if err != nil {
 		slog.Warn("auto-enroll: atomic consume unavailable", "device_id", deviceID, "err", err)
-		return uuid.Nil, false
+		return uuid.Nil, err
 	}
 
 	slog.Info("auto-enrolled device via dns log", "device_id", deviceID, "student_id", studentID)
-	return studentID, true
+	return studentID, nil
 }
 
 func broadcastDnsLog(

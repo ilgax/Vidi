@@ -547,7 +547,7 @@ func TestUpdateDevice_OwnershipNotFound(t *testing.T) {
 	devID := uuid.New()
 	old := db.Pool
 	db.Pool = &MockDB{
-		queryRowScanFn: func(_ ...any) error { return &SimpleError{msg: "not found"} },
+		queryRowScanFn: func(_ ...any) error { return pgx.ErrNoRows },
 	}
 	defer func() { db.Pool = old }()
 
@@ -557,6 +557,22 @@ func TestUpdateDevice_OwnershipNotFound(t *testing.T) {
 	rec := httptest.NewRecorder()
 	HandleTeacherUpdateDevice(rec, req)
 	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestUpdateDevice_OwnershipLookupOutage(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(_ ...any) error { return &SimpleError{msg: "connection refused"} },
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{}`)), "id", devID.String()),
+		teacherCtx{Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUpdateDevice(rec, req)
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 }
 
 func TestUpdateDevice_Forbidden(t *testing.T) {

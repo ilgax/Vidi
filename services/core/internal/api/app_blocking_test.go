@@ -207,3 +207,16 @@ func TestResolveAppBlockPolicy_DefaultAndroidWireContractIsPreserved(t *testing.
 	require.Len(t, policy.Apps, 1)
 	assert.Equal(t, "com.example.android", policy.Apps[0].PackageName)
 }
+
+func TestClassifyAppBlockAttemptsRejectsNULText(t *testing.T) {
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	label := "Game\x00"
+	badReason, badLabel := uuid.NewString(), uuid.NewString()
+	valid, rejected := classifyAppBlockAttempts([]AppBlockAttempt{
+		{ClientEventID: badReason, PackageName: "com.example.app", AttemptedAt: now, Reason: "cur\x00few"},
+		{ClientEventID: badLabel, PackageName: "com.example.app", AttemptedAt: now, Reason: "curfew", AppLabel: &label},
+	}, now)
+	if len(valid) != 0 || len(rejected) != 2 {
+		t.Fatalf("NUL text must be rejected per attempt: valid=%#v rejected=%#v", valid, rejected)
+	}
+}

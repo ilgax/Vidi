@@ -622,6 +622,8 @@ def test_proxy_routes_dev_portal_to_core():
     assert "proxy_pass http://core:8002" in block
     internal = proxy.split("location ^~ /api/auth/passkey/internal/ {", 1)[1].split("}", 1)[0]
     assert "return 404" in internal
+    # Both the panel and the MDM hostname forward /api to Admin.
+    assert proxy.count("location ^~ /api/auth/passkey/internal/ {\n        return 404;") == 2
     policy = proxy.split("location /api/teacher/dev-controls/ {", 1)[1].split("}", 1)[0]
     assert "proxy_pass http://core:8002" in policy
 
@@ -736,16 +738,6 @@ def test_proxy_mdm_rate_limit_is_certificate_scoped_and_preserves_admin_api():
 
     admin_api = proxy.split("location /api {", 1)[1].split("}", 1)[0]
     assert "proxy_pass http://admin:8000" in admin_api
-
-
-def test_proxy_fix_issue_forbids_referrer_and_forwards_only_to_core():
-    proxy = render_proxy()
-    fix_issue = proxy.split("location /fix-issue/", 1)[1].split("}", 1)[0]
-    assert "proxy_pass http://core:8002" in fix_issue
-    assert "access_log off;" in fix_issue
-    assert "limit_req zone=api" not in fix_issue
-    assert "proxy_hide_header Referrer-Policy;" in fix_issue
-    assert "add_header Referrer-Policy 'no-referrer' always;" in fix_issue
 
 
 def test_proxy_routes_teacher_apis_to_their_owning_services():

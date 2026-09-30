@@ -13,7 +13,6 @@ import (
 	"core/internal/db"
 	"core/internal/fcm"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -246,9 +245,8 @@ func HandleTeacherListDevices(w http.ResponseWriter, r *http.Request) {
 
 func HandleTeacherGetDevice(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
-	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
 		return
 	}
 
@@ -280,12 +278,12 @@ type deviceUpdateRequest struct {
 
 func HandleTeacherUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
-	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
 		return
 	}
 
+	limitBody(w, r, 4096)
 	var body deviceUpdateRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -293,13 +291,7 @@ func HandleTeacherUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Ownership check first.
-	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
-	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return
-	}
-	if !owned {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !requireOwnedDevice(w, r, deviceID, t) {
 		return
 	}
 
@@ -337,19 +329,12 @@ func HandleTeacherUpdateDevice(w http.ResponseWriter, r *http.Request) {
 
 func HandleTeacherDeleteDevice(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
-	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
 		return
 	}
 
-	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
-	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return
-	}
-	if !owned {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !requireOwnedDevice(w, r, deviceID, t) {
 		return
 	}
 
@@ -379,9 +364,8 @@ func HandleTeacherDeleteDevice(w http.ResponseWriter, r *http.Request) {
 
 func HandleTeacherPurgeDevice(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
-	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
 		return
 	}
 	if t.Role != "dev" {
@@ -389,7 +373,7 @@ func HandleTeacherPurgeDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = purgeRemovedDevice(r.Context(), deviceID)
+	err := purgeRemovedDevice(r.Context(), deviceID)
 	switch {
 	case errors.Is(err, errDevicePurgeNotFound):
 		http.Error(w, "device not found", http.StatusNotFound)
@@ -420,12 +404,12 @@ type deviceLockRequest struct {
 
 func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
-	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
 		return
 	}
 
+	limitBody(w, r, policyBodyLimit)
 	var body deviceLockRequest
 	decoder := json.NewDecoder(r.Body)
 	if err := decoder.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
@@ -433,13 +417,7 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
-	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return
-	}
-	if !owned {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !requireOwnedDevice(w, r, deviceID, t) {
 		return
 	}
 
@@ -565,19 +543,12 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 
 func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
-	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
 		return
 	}
 
-	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
-	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return
-	}
-	if !owned {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !requireOwnedDevice(w, r, deviceID, t) {
 		return
 	}
 

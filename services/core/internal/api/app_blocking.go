@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -214,7 +214,7 @@ func validateAppBlockRuleRequest(body appBlockRuleRequest, now time.Time) (strin
 	if platform == appBlockAndroid && isProtectedAppPackage(packageName) {
 		return "", nil, fmt.Errorf("protected Android package cannot be blocked")
 	}
-	if !containsString(appBlockRuleTypes, body.RuleType) {
+	if !slices.Contains(appBlockRuleTypes, body.RuleType) {
 		return "", nil, fmt.Errorf("unknown app rule type")
 	}
 	if body.Mode != appBlockConfigured && body.Mode != appBlockDisabled && body.Mode != appBlockInherited {
@@ -305,15 +305,6 @@ func validateAppBlockRuleRequest(body appBlockRuleRequest, now time.Time) (strin
 	return packageName, config, nil
 }
 
-func containsString(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
-}
-
 func appBlockLimitString(value string, max int) string {
 	runes := []rune(value)
 	if len(runes) > max {
@@ -361,13 +352,10 @@ func appBlockTarget(r *http.Request, t teacherCtx) (*uuid.UUID, *uuid.UUID, erro
 	return &deviceStudent, &deviceID, nil
 }
 
+// appBlockPolicyLocation shares schoolLocation's default (Europe/Istanbul) so
+// app-blocking schedules and screen-time days use the same clock.
 func appBlockPolicyLocation() string {
-	if value := strings.TrimSpace(os.Getenv("SCHOOL_TIMEZONE")); value != "" {
-		if _, err := time.LoadLocation(value); err == nil {
-			return value
-		}
-	}
-	return "UTC"
+	return schoolLocation().String()
 }
 
 func appBlockPolicyForDevice(ctx context.Context, deviceID uuid.UUID) (*AppBlockPolicy, error) {
@@ -547,8 +535,13 @@ func validateAppBlockAttempt(attempt AppBlockAttempt, now time.Time) (AppBlockAt
 	}
 	attempt.PackageName = packageName
 	attempt.Reason = strings.TrimSpace(attempt.Reason)
-	if len(attempt.Reason) == 0 || len(attempt.Reason) > appBlockMaxReason {
+	if len(attempt.Reason) == 0 || len(attempt.Reason) > appBlockMaxReason || strings.ContainsRune(attempt.Reason, 0) {
 		return AppBlockAttempt{}, fmt.Errorf("invalid app block reason")
+	}
+	// PostgreSQL text rejects NUL; one bad label would otherwise fail the batch
+	// on every check-in instead of being rejected once.
+	if attempt.AppLabel != nil && strings.ContainsRune(*attempt.AppLabel, 0) {
+		return AppBlockAttempt{}, fmt.Errorf("invalid app block label")
 	}
 	if attempt.AttemptedAt.IsZero() || attempt.AttemptedAt.After(now.Add(appBlockFutureSkew)) || attempt.AttemptedAt.Before(now.Add(-appBlockAttemptAge)) {
 		return AppBlockAttempt{}, fmt.Errorf("invalid app block attempt timestamp")
@@ -561,7 +554,7 @@ func classifyAppBlockAttempts(attempts []AppBlockAttempt, now time.Time) ([]AppB
 	rejected := make([]string, 0)
 	seen := make(map[uuid.UUID]struct{}, len(attempts))
 	appendRejected := func(eventID string) {
-		if strings.TrimSpace(eventID) == "" || containsString(rejected, eventID) {
+		if strings.TrimSpace(eventID) == "" || slices.Contains(rejected, eventID) {
 			return
 		}
 		rejected = append(rejected, eventID)
@@ -632,13 +625,7 @@ func HandleTeacherListAppBlocking(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
 	studentID, deviceID, err := appBlockTarget(r, t)
 	if err != nil {
-		status := http.StatusBadRequest
-		if err.Error() == "forbidden" {
-			status = http.StatusForbidden
-		} else if strings.Contains(err.Error(), "not found") {
-			status = http.StatusNotFound
-		}
-		http.Error(w, err.Error(), status)
+		http.Error(w, err.Error(), statusForAppBlockError(err))
 		return
 	}
 	platform, err := appBlockPlatformForTarget(r.Context(), r, deviceID)

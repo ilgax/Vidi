@@ -152,32 +152,3 @@ read the same original credentials. If a schema downgrade is necessary, first
 stop all new application instances. Downgrade only removes the new management
 metadata; it retains every credential and current counter. Names, transports and
 usage history would be lost, so prefer retaining the additive schema.
-
-## Verification
-
-- Full Admin suite, including auth/security and PostgreSQL lifecycle/migration
-  checks: **313 passed**. Run from a clean source copy because an unrelated
-  existing test recursively scans ignored local tool caches for service-account
-  filenames. The working-checkout run had 312 passes and that one cache-related
-  failure; the clean copy passed all tests.
-- Passkey tests include real ES256 attestations/assertions and PostgreSQL
-  transactions, with migration preservation/rollback, independent A/B login and
-  deletion in both orders, counters/timestamps, duplicate races, the 10-key race,
-  cross-account ownership, impersonation, challenge expiry/replay/mixups,
-  required UV, backup state, zero counters, session revocation and account purge.
-  Set `VIDI_TEST_POSTGRES_URL` to run the PostgreSQL cases; the existing Admin CI
-  job already supplies it.
-- Dashboard production build, Vue/TypeScript checks, localization contracts,
-  service-worker syntax and all **229 frontend tests** passed. Added UI and store
-  tests cover list/add/rename/remove, fresh-password confirmation, cancellation,
-  errors, the limit and surviving-key status.
-- Admin Ruff lint, formatting of changed Python files, mypy (54 source files),
-  and `git diff --check` passed.
-- Local Chromium browser smoke test used two separate CTAP2 virtual
-  authenticators, the built dashboard, real Admin auth/passkey routes and an
-  isolated PostgreSQL schema. Both registered through the UI and independently
-  logged in; rename and password-confirmed deletion succeeded; the surviving
-  credential logged in again. Desktop/mobile and confirmation-dialog screenshots
-  were visually inspected.
-- Physical Windows Hello, iCloud/Android synchronization and hardware security
-  key ceremonies, and production deployment, were **not performed** locally.

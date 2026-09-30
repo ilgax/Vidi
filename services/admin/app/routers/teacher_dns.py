@@ -20,7 +20,7 @@ from app.models.browsing_activity import BrowsingActivity
 from app.models.device import Device
 from app.models.dns_log import DnsLog
 from app.models.user import User
-from app.routers._teacher_helpers import _get_owned_device, _get_owned_student
+from app.routers._teacher_helpers import _assert_filters_owned
 from app.schemas import DataResponse
 from app.schemas.browsing_activity import BrowsingActivityPage, BrowsingActivityRead
 from app.schemas.dns_log import (
@@ -241,11 +241,7 @@ async def list_browsing_activities(
     if group_id is not None:
         await authorize_scope(session, teacher, scope)
 
-    if teacher.role != "dev":
-        if device_id is not None:
-            await _get_owned_device(device_id, teacher, session)
-        if student_id is not None:
-            await _get_owned_student(student_id, teacher, session)
+    await _assert_filters_owned(session, teacher, device_id, student_id)
 
     query = (
         select(BrowsingActivity)
@@ -301,11 +297,7 @@ async def list_dns_logs(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     before: Annotated[int | None, Query()] = None,
 ) -> DataResponse[DNSLogPage]:
-    if teacher.role != "dev":
-        if device_id is not None:
-            await _get_owned_device(device_id, teacher, session)
-        if student_id is not None:
-            await _get_owned_student(student_id, teacher, session)
+    await _assert_filters_owned(session, teacher, device_id, student_id)
 
     query = (
         select(DnsLog)
@@ -368,11 +360,7 @@ async def get_dns_stats(
     if group_id is not None:
         await authorize_scope(session, teacher, scope)
 
-    if teacher.role != "dev":
-        if device_id is not None:
-            await _get_owned_device(device_id, teacher, session)
-        if student_id is not None:
-            await _get_owned_student(student_id, teacher, session)
+    await _assert_filters_owned(session, teacher, device_id, student_id)
 
     chart_range = (
         _build_chart_range(window, settings.SCHOOL_TIMEZONE)

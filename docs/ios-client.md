@@ -75,11 +75,9 @@ Vidi no longer installs any extra managed profile on iOS. The only profile on
 the device is the manually installed bootstrap profile (MDM + identity +
 managed DoH); reconciliation/repair never touches it.
 
-The front-end for the repair workflow is the public Fix Issue page
-(`/fix-issue/{token}` — see §7), which serves the same-origin static assets
-in `services/core/internal/api/assets` (`vidi.css`, `vidi.js`). A device
-opens it by navigating to the per-device repair URL; the previous
-home-screen launcher (a managed Web Clip) has been removed.
+Profile repair is teacher-initiated from the dashboard (iOS reconcile and
+profile repair). There is no student-facing repair page; the former Fix Issue
+page and its repair tokens were removed.
 
 ## 3. Why managed DNS stays in the original manual profile
 
@@ -153,12 +151,10 @@ migration ledger `publish_schema_migrations`):
   health is trusted for only 15 minutes.
 - `mdm_installed_apps` — the latest on-demand InstalledApplicationList
   snapshot per device (bundle id, name, version, capture time).
-- `repair_tokens` — SHA-256 hashes of per-device repair capability tokens.
-  The active raw token can also be recovered from the latest persisted
-  InstallProfile plist because that URL may be reused during reconciliation.
-  Command bodies are sensitive server-side data, are not public API output,
-  and are never logged.
-- `repair_jobs` — the Fix Issue workflow state machine.
+- `repair_tokens` — unused since the Fix Issue page was removed; kept until a
+  schema migration drops it.
+- `repair_jobs` — repair workflow state, read by reconciliation and incidents.
+  Nothing creates rows since the Fix Issue page was removed.
 ## 6. Webhook response handling
 
 NanoMDM v0.9.0 posts `mdm.Connect` events with `acknowledge_event`
@@ -188,30 +184,11 @@ carry `PayloadIdentifier`, `PayloadDisplayName`, `PayloadUUID`, and
 clearing stored inventory. RemoveProfile uses `Identifier` with
 `RequestType=RemoveProfile` and does not include `PayloadUUID`.
 
-## 7. Fix Issue flow
+## 7. Fix Issue flow (removed)
 
-The Fix Issue page is reached at
-
-```
-https://vidi.example.com/fix-issue/<repair-token>
-```
-
-Opening it never triggers MDM traffic. The page opens on the Checking state
-and only pressing **Check Again / Fix Issue** creates a repair job:
-
-1. `POST /fix-issue/api/jobs` (token-authenticated) creates the job.
-2. Vidi requests `ProfileList`; minimal `DeviceInformation` is requested only
-   when the inventory is older than 24 hours. InstalledApplicationList stays
-   on-demand only for full inventory; automatic filtered compliance is separate.
-3. the job polls until the acknowledging webhook re-evaluates the device's
-   profile state,
-4. the page polls `GET /fix-issue/api/jobs/{id}` every 1.5 s and stops after
-   the job becomes terminal or reaches the 90 s timeout.
-
-Results: `healthy`, `repairing`, `repaired`, `manual_action_required`,
-`device_unreachable`, `management_removed`, `error`. When iOS requires user
-interaction, the job returns `manual_action_required` with concise Settings
-instructions. The browser never talks to NanoMDM.
+The student-facing Fix Issue page (`/fix-issue/{token}`) was removed: no
+production path ever issued its repair tokens. Teachers repair profiles from
+the dashboard instead.
 
 ## 8. Unsupervised limitations
 
@@ -297,7 +274,6 @@ or use the development setup with the development CA).
    checks in, `state=acknowledged`.
    On the device: Settings → General → VPN & Device Management shows the
    Vidi enrollment profile.
-5. Open the per-device Fix Issue URL; the page opens on the Checking state.
 
 ### Verifying InstallProfile / ProfileList / DeviceInformation round trips
 
