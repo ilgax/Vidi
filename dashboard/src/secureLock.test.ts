@@ -13,7 +13,7 @@ const healthy: SecureLockHealth = {
 describe('Android Secure Lock', () => {
   it('omits Android duration while preserving iOS duration and presentation', () => {
     expect(deviceLockRequest('android', 15, 'Focus', 'image')).toEqual({message: 'Focus', image_url: 'image'})
-    expect(deviceLockRequest('ios', 15, 'Focus', 'image')).toEqual({duration_mins: 15, message: 'Focus', image_url: 'image'})
+    expect(deviceLockRequest('ios', 15, 'Focus', 'image')).toEqual({duration_mins: 15, message: 'Focus'})
   })
   it('does not confuse command delivery with applied revision', () => {
     expect(secureLockStatus(true, 52, healthy, report, now)).toBe('pending')

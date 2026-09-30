@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -101,6 +102,10 @@ class Runner:
         return code, "\n".join(lines)[-65536:]
 
 
+# A top-level `relay:` service key in the active base Compose file.
+RELAY_SERVICE = re.compile(r"^  relay:[ \t]*$", re.MULTILINE)
+
+
 class Adapter:
     def __init__(self, root: Path, role: str, state: Path, runner=None):
         if role not in HOST_ROLES:
@@ -135,8 +140,19 @@ class Adapter:
             *arguments,
         ]
 
+    def relay_in_base(self):
+        """Whether the active release declares Relay in the base Compose file."""
+        path = self.root / "docker-compose.yml"
+        try:
+            return path.is_file() and RELAY_SERVICE.search(path.read_text()) is not None
+        except OSError:
+            return False
+
     def relay_managed(self):
         """Whether the active release manages the Relay production service."""
+        if self.relay_in_base():
+            return True
+        # Releases before the merge ran Relay as its own Compose project.
         path = self.root / "deploy/relay.compose.yml"
         try:
             return path.is_file() and "container_name: relay" in path.read_text()
@@ -146,10 +162,11 @@ class Adapter:
     def compose_for_service(self, service, *arguments):
         """Route service commands to the Compose project that owns the service.
 
-        Relay runs in its own project; every other normal service stays in the
-        base Vidi project. Keep this the single routing decision.
+        Relay is a base-project service; an active release from before the
+        merge still owns it through its separate project. Keep this the single
+        routing decision.
         """
-        if service == "relay":
+        if service == "relay" and not self.relay_in_base():
             return self.relay_compose(*arguments)
         return self.compose(*arguments)
 
@@ -420,14 +437,15 @@ class Adapter:
             except (ValueError, OSError):
                 base_ok = False
             if self.relay_managed():
-                try:
-                    code, output = self.runner.run(
-                        self.relay_compose("ps", "--all", "--format", "json")
-                    )
-                    if code == 0:
-                        rows.extend(self._ps_rows(output))
-                except (ValueError, OSError):
-                    pass
+                if not self.relay_in_base():
+                    try:
+                        code, output = self.runner.run(
+                            self.relay_compose("ps", "--all", "--format", "json")
+                        )
+                        if code == 0:
+                            rows.extend(self._ps_rows(output))
+                    except (ValueError, OSError):
+                        pass
                 if not any(row.get("Service") == "relay" for row in rows):
                     # Relay is a first-class production service. A failed lookup
                     # keeps an unavailable record instead of silently omitting it.

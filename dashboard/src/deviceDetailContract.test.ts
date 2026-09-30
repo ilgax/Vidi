@@ -81,6 +81,13 @@ describe('retained internal device inspection contract', () => {
     expect(deviceSource).toContain('android_profile_warning')
   })
 
+  it('offers lock-image upload only for Android devices', () => {
+    const remote = readFileSync(new URL('./components/DeviceRemoteManagement.vue', import.meta.url), 'utf8')
+    for (const source of [deviceSource, remote]) {
+      const field = source.split('v-model="lockImageUrl"')[0].split('\n').slice(-3).join('\n')
+      expect(field).toContain(`<div v-if="device.platform === 'android'" class="relative flex items-center">`)
+    }
+  })
   it('keeps lock-image upload state separate from lock-command state', () => {
     const uploadHandler = deviceSource
       .split('async function handleFileUpload')[1]

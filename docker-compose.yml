@@ -386,6 +386,65 @@ services:
         reservations:
           memory: 32M
 
+  # iOS Network Relay: the real H3/QUIC dataplane always starts; which devices
+  # authorize is decided only by Core's global/device runtime. It publishes
+  # UDP/443 directly on the dedicated listener address and never goes through
+  # nginx. Production must set RELAY_DATABASE_URL, RELAY_PUBLIC_IP,
+  # RELAY_TLS_DIRECTORY and RELAY_AUTH_DIRECTORY; deploy.sh refuses to start
+  # without them. The fallbacks below only keep `docker compose config` usable.
+  relay:
+    container_name: relay
+    image: ghcr.io/ilgax/vidi-relay:${VIDI_IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: services/relay/Dockerfile
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      # Dedicated least-privilege Relay DB role; never a device credential.
+      DATABASE_URL: ${RELAY_DATABASE_URL:-}
+    ports:
+      - "${RELAY_PUBLIC_IP:-127.0.0.1}:443:8443/udp"
+      - "127.0.0.1:18090:8090/tcp"
+    volumes:
+      # Public relay server certificate (fullchain.pem/privkey.pem or current/).
+      - ${RELAY_TLS_DIRECTORY:-relay_unconfigured_tls}:/run/relay-tls:ro
+      # Public Relay issuing CA trust (ca.pem) only; never the issuer key.
+      - ${RELAY_AUTH_DIRECTORY:-relay_unconfigured_auth}:/run/relay-auth:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - data
+    ulimits:
+      nofile:
+        soft: 16384
+        hard: 16384
+    stop_grace_period: 15s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      # Passes only when /livez and /readyz (fresh authorization) both succeed.
+      test: ["CMD", "/relay", "--healthcheck"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "2.0"
+          pids: 256
+
   backup:
     container_name: backup
     image: ghcr.io/ilgax/vidi-backup:${VIDI_IMAGE_TAG:-latest}
@@ -458,3 +517,7 @@ volumes:
     name: vidi-relay-unconfigured-issuer
   relay_unconfigured_storage:
     name: vidi-relay-unconfigured-storage
+  relay_unconfigured_tls:
+    name: vidi-relay-unconfigured-tls
+  relay_unconfigured_auth:
+    name: vidi-relay-unconfigured-auth

@@ -315,14 +315,16 @@ class HostMaintenance:
     )
 
     def stop_writers(self, run):
-        # Normal application services first, then Relay through its own Compose
-        # project, so every writer is stopped before PostgreSQL.
+        # Normal application services first, then Relay through the Compose
+        # project that owns it, so every writer is stopped before PostgreSQL.
         code, _ = run(
             self.adapter.compose("stop", "--timeout", "60", *self.WRITER_SERVICES)
         )
         if code:
             raise ValueError("Writer shutdown failed; reboot was not requested")
-        code, _ = run(self.adapter.relay_compose("stop", "--timeout", "60", "relay"))
+        code, _ = run(
+            self.adapter.compose_for_service("relay", "stop", "--timeout", "60", "relay")
+        )
         if code:
             raise ValueError("Relay shutdown failed; reboot was not requested")
 

@@ -499,3 +499,43 @@ async def test_ios_dns_blocks_and_uncovered_minutes_remain_visible(store):
     assert page["items"][0]["reason"] == "manual"
     assert page["items"][1]["uploaded"] == 0
     assert all(r["device_id"] == device for r in page["items"])
+
+
+def test_network_summary_returns_json_numbers(client, mock_session):
+    from decimal import Decimal
+
+    from tests.conftest import MockScalarResult, make_device, make_user
+
+    class Rows:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def mappings(self):
+            return self
+
+        def one(self):
+            return self.rows[0]
+
+        def all(self):
+            return self.rows
+
+    teacher = make_user(TEACHER)
+    authenticate_activity(client, teacher)
+    hour = datetime(2026, 9, 30, 10, tzinfo=UTC)
+    mock_session.execute.side_effect = [
+        MockScalarResult(make_device(DEVICE, STUDENT)),
+        MockScalarResult(make_user(STUDENT, role="student", created_by=TEACHER)),
+        Rows([{"uploaded": Decimal(2048), "downloaded": Decimal(4096)}]),
+        Rows([{"name": "example.com", "uploaded": Decimal(2048), "downloaded": Decimal(4096), "connections": Decimal(3), "blocked": Decimal(1)}]),
+        Rows([{"start": hour, "bytes": Decimal(6144)}]),
+    ]
+    response = client.get(
+        "/api/teacher/activity/network-summary", params={"device_id": str(DEVICE)}
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["totals"] == {"uploaded": 2048, "downloaded": 4096}
+    assert data["destinations"] == [
+        {"name": "example.com", "uploaded": 2048, "downloaded": 4096, "connections": 3, "blocked": 1}
+    ]
+    assert data["series"][0]["bytes"] == 6144

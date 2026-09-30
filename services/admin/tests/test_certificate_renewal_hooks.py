@@ -5,6 +5,8 @@ import stat
 import subprocess
 from pathlib import Path
 
+import pytest
+
 
 def _repo_root() -> Path:
     return Path(__file__).resolve().parents[3]
@@ -185,9 +187,10 @@ def test_relay_renewal_routes_only_to_the_relay_tls_helper():
     assert "sync-relay-certificates.sh" not in proxy
     # Numeric ownership is the contract; no host passwd entry is required.
     assert "/etc/passwd" not in relay
-    compose = (root / "deploy" / "relay.compose.yml").read_text(encoding="utf-8")
-    assert 'user: "65532:65532"' in compose
-    assert "/etc/passwd" not in compose
+    compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
+    relay_service = compose[compose.index("\n  relay:\n") : compose.index("\n  backup:\n")]
+    assert 'user: "65532:65532"' in relay_service
+    assert "/etc/passwd" not in relay_service
 
 
 def test_relay_sync_accepts_real_certbot_live_symlinks(tmp_path):
@@ -388,7 +391,18 @@ def test_relay_certificate_sync_is_in_the_bounded_bundle():
     assert "sync-relay-certificates.sh" in runbook
 
 
-def test_failed_relay_activation_restores_the_previous_generation(tmp_path):
+@pytest.mark.parametrize(
+    ("project", "content"),
+    [
+        # Current releases: Relay is a service of the base Compose project.
+        ("docker-compose.yml", "services:\n  relay:\n    image: relay\n"),
+        # A rollback may restore a release that ran Relay as its own project.
+        ("deploy/relay.compose.yml", "services: {}\n"),
+    ],
+)
+def test_failed_relay_activation_restores_the_previous_generation(
+    tmp_path, project, content
+):
     root = tmp_path / "letsencrypt"
     live = _make_certbot_lineage(root, "relay.vidi.ilgax.dev")
     repo = _relay_sync_harness(tmp_path)
@@ -424,12 +438,14 @@ def test_failed_relay_activation_restores_the_previous_generation(tmp_path):
     (tls / "privkey.pem").write_bytes((previous / "privkey.pem").read_bytes())
 
     # Make the helper enter the restart path, then always report Relay unready.
-    (repo / "deploy" / "relay.compose.yml").write_text("services: {}\n")
+    (repo / project).write_text(content)
     (repo / ".deploy" / "image-tag.env").write_text("VIDI_IMAGE_TAG=1.4.2\n")
     stub = tmp_path / "bin"
     stub.mkdir()
+    calls = tmp_path / "docker-calls"
     (stub / "docker").write_text(
         "#!/usr/bin/env bash\n"
+        f"printf '%s\\n' \"$*\" >> '{calls}'\n"
         "case \"$*\" in\n"
         "  *'ps --status running --services'*) echo relay; exit 0 ;;\n"
         "  *'exec relay /relay --healthcheck'*) exit 1 ;;\n"
@@ -459,6 +475,12 @@ def test_failed_relay_activation_restores_the_previous_generation(tmp_path):
     assert (active / "fullchain.pem").read_bytes() == (previous / "fullchain.pem").read_bytes()
     assert (active / "privkey.pem").read_bytes() == (previous / "privkey.pem").read_bytes()
     assert (active / "fullchain.pem").read_bytes() != renewed
+    recreated = [
+        line
+        for line in calls.read_text().splitlines()
+        if "--force-recreate relay" in line
+    ]
+    assert recreated and all(f"-f {project}" in line for line in recreated)
 
 
 def test_relay_sync_rejects_lookalike_san_hostnames(tmp_path):

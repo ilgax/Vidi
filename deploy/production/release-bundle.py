@@ -21,7 +21,6 @@ from pathlib import Path
 
 FILES = (
     "docker-compose.yml",
-    "deploy/relay.compose.yml",
     "deploy/relay-grants.sql",
     "deploy/operations-lock.sh",
     "deploy/production/deploy.sh",
@@ -37,6 +36,10 @@ FILES = (
     "deploy/certbot-renewal-hook.sh",
     "deploy/certbot-renewal-post-hook.sh",
 )
+# Files earlier releases shipped and later ones dropped. New bundles never
+# contain them, but a saved older bundle that does must stay a valid rollback
+# target (Relay ran as its own Compose project before joining the base file).
+LEGACY_FILES = ("deploy/relay.compose.yml",)
 MAX_FILE = 2 * 1024 * 1024
 MAX_ARCHIVE = 20 * 1024 * 1024
 TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+\Z")
@@ -253,8 +256,12 @@ def read_record(path):
 
 def verify_materialized(target):
     manifest = read_record(target / "manifest.json")
+    declared = manifest.get("files")
+    legacy = [
+        name for name in LEGACY_FILES if isinstance(declared, dict) and name in declared
+    ]
     files = {}
-    for name in FILES:
+    for name in (*FILES, *legacy):
         with safe_parent(target, name).open("rb") as handle:
             data = handle.read(MAX_FILE + 1)
         if len(data) > MAX_FILE:
@@ -543,7 +550,7 @@ def rollback_files(root, release, expected_bundle):
         # Validate exactly what the preceding bundle declared. A release that
         # predates a newly added bundle file (for example the Relay certificate
         # helper) must still be a valid rollback target.
-        if name not in FILES:
+        if name not in FILES and name not in LEGACY_FILES:
             raise ValueError("Previous bundle contains an unsupported entry")
         with safe_parent(previous, name).open("rb") as handle:
             data = handle.read(MAX_FILE + 1)
