@@ -152,11 +152,14 @@ recreate Core.
 
 ### iOS Network Relay service
 
-Relay is part of the normal production topology. `deploy/production/deploy.sh`
-validates `deploy/relay.compose.yml`, pulls the Relay image, recreates the
-`vidi-relay` Compose project and includes it in the health gate and rollback, so
+Relay is part of the normal production topology: the `relay` service lives in
+the base `docker-compose.yml` next to every other service. `deploy/production/deploy.sh`
+validates its configuration, pulls the Relay image, recreates it after the rest
+of the stack is healthy and includes it in the health gate and rollback, so
 production deployments start and update the real H3/QUIC dataplane without a
-manual opt-in invocation. Required host configuration — `RELAY_DATABASE_URL`,
+manual opt-in invocation. Releases before this merge ran Relay as a separate
+`vidi-relay` project from `deploy/relay.compose.yml`; rollback to such a release
+restores that project and replaces the container, never its data or keys. Required host configuration — `RELAY_DATABASE_URL`,
 `RELAY_PUBLIC_IP`, `RELAY_TLS_DIRECTORY`, `RELAY_AUTH_DIRECTORY`, plus the issuing
 CA and storage keyring mounts — must be present; missing values fail the
 deployment visibly. These are infrastructure configuration, not rollout gates.

@@ -70,7 +70,8 @@ INSTALLER
     exit 0 ;;
 esac
 if [[ " $* " == *" -f deploy/relay.compose.yml "* ]]; then
-  # The production .env must be passed explicitly: Compose resolves .env from
+  # Releases before the merge ran Relay as its own Compose project. The
+  # production .env must be passed explicitly: Compose resolves .env from
   # the first -f file's directory, not the deployment root.
   [[ " $* " == *" --env-file .env "* ]] || {
     echo "Relay Compose call does not load the production .env" >&2
@@ -83,11 +84,10 @@ if [[ " $* " == *" -f deploy/relay.compose.yml "* ]]; then
   done
   relay_command=("${relay_args[@]:relay_index+2}")
   case "${relay_command[*]}" in
-    'config --quiet') fail_at relay-config ;;
-    'pull relay') fail_at relay-pull ;;
-    'up -d --force-recreate --remove-orphans --wait --wait-timeout 180 relay')
-      fail_at relay-start
-      touch "$s/relay-ready" ;;
+    'pull relay') ;;
+    'up -d --no-deps --force-recreate --wait --wait-timeout 180 relay')
+      [[ "$tag" != 2.0.0 ]] # Only a restored pre-merge release uses this project.
+      touch "$s/legacy-relay-ready" ;;
     ps|'logs --no-color --tail=150 relay') ;;
     *) echo "Unexpected fake Relay Compose call: ${relay_command[*]}" >&2; exit 92 ;;
   esac
@@ -104,7 +104,25 @@ if [[ ${REHEARSAL_BUNDLE:-} == true ]]; then
 fi
 case "$*" in
   'config --quiet') fail_at config ;;
-  'config --format json') printf '{}\n' ;;
+  'config --services')
+    # The new release declares Relay in the base file; the modeled previous
+    # release predates that merge.
+    printf 'postgres\nadmin\ncore\ndns\nmdm-init\nmdm\ncert-init\nproxy\n'
+    if [[ "$tag" == 2.0.0 ]]; then echo relay; fi ;;
+  'config --format json')
+    # Resolved configuration (secrets in production) is only ever streamed.
+    if [[ ${REHEARSAL_FAILURE:-} == relay-config ]]; then
+      printf '{"services":{"relay":{"environment":{"DATABASE_URL":""},"ports":[{"host_ip":"127.0.0.1","target":8443,"protocol":"udp"}],"volumes":[{"type":"volume","target":"/run/relay-tls"},{"type":"volume","target":"/run/relay-auth"}]}}}\n'
+    else
+      printf '{"services":{"relay":{"environment":{"DATABASE_URL":"postgres://fixture"},"ports":[{"host_ip":"192.0.2.10","target":8443,"protocol":"udp"}],"volumes":[{"type":"bind","target":"/run/relay-tls"},{"type":"bind","target":"/run/relay-auth"}]}}}\n'
+    fi ;;
+  'pull relay')
+    fail_at relay-pull ;;
+  'up -d --no-deps --force-recreate --wait --wait-timeout 180 relay')
+    [[ "$tag" == 2.0.0 ]]
+    test "$(<"$s/core")" = "$tag"
+    fail_at relay-start
+    touch "$s/relay-ready" ;;
   'run -T --rm --no-deps --name vidi-capacity-preflight admin python -m app.database_capacity')
     cat >/dev/null
     if [[ ${VIDI_RECONCILING_INTERRUPTED:-} != 1 ]]; then test -f "$s/core" && test -f "$s/mdm"; fi
@@ -317,11 +335,11 @@ if recovery:
 sys.exit(code)
 PY
 
-for scenario in success stopped-database database-start revision repeat config pull preflight capacity cert unmarked-target \
+for scenario in success stopped-database database-start revision repeat config relay-config pull relay-pull preflight capacity cert unmarked-target \
   backup backup-exit backup-report backup-schema backup-stale missing-release certbot-hooks \
   bundle-admin bundle-stack bundle-tampered bundle-recover bundle-recovery-failed \
   first-bundle-admin first-bundle-core first-bundle-backup first-bundle-backup-identity first-bundle-no-checkpoint first-bundle-wrong-checkpoint \
-  admin mdm-init mdm core stack persistent-init rollback-admin \
+  admin mdm-init mdm core stack relay-start legacy-relay-rollback persistent-init rollback-admin \
   unsafe-admin unsafe-mdm-init unsafe-mdm unsafe-core first-install first-failure; do
   state="$work_dir/$scenario"
   repo_dir="$state/repo"
@@ -365,6 +383,11 @@ for scenario in success stopped-database database-start revision repeat config p
   expected=42
   case "$scenario" in
     success|stopped-database|repeat|first-install) failure=''; expected=0 ;;
+    relay-config) expected=1 ;;
+    legacy-relay-rollback)
+      # The previous release still ran Relay from its own Compose project.
+      failure=stack
+      printf 'services:\n  relay:\n    container_name: relay\n' >"$repo_dir/deploy/relay.compose.yml" ;;
     certbot-hooks) failure=''; expected=1 ;;
     unmarked-target) unmarked=target; expected=70 ;;
     unsafe-*) failure=${scenario#unsafe-}; unmarked=previous; expected=70 ;;
@@ -407,7 +430,7 @@ for scenario in success stopped-database database-start revision repeat config p
         test -f "$repo_dir/.deploy/recovery-required"
         test ! -f "$state/core" && test ! -f "$state/mdm"
       fi ;;
-    database-start|revision|config|pull|preflight|capacity|cert|unmarked-target|backup|backup-*|missing-release)
+    database-start|revision|config|relay-config|pull|relay-pull|preflight|capacity|cert|unmarked-target|backup|backup-*|missing-release)
       test ! -f "$state/stopped"
       test "$(<"$state/core")" = old-writer
       if [[ "$scenario" != missing-release ]]; then test "$(<"$repo_dir/.deploy/active-release")" = v1.2.3; fi
@@ -415,7 +438,11 @@ for scenario in success stopped-database database-start revision repeat config p
       test ! -f "$repo_dir/.deploy/recovery-required"
       test ! -f "$repo_dir/.deploy/predeploy-backup.pending.json"
       test ! -f "$repo_dir/.deploy/predeploy-backup.json"
-      if [[ "$scenario" == unmarked-target ]]; then test ! -f "$state/preflight"; fi ;;
+      if [[ "$scenario" == unmarked-target ]]; then test ! -f "$state/preflight"; fi
+      if [[ "$scenario" == relay-config ]]; then
+        grep -q 'Missing Relay configuration: RELAY_PUBLIC_IP' "$state/stderr"
+        if grep -q 'postgres://' "$state/stderr"; then echo 'Relay check leaked configuration' >&2; exit 1; fi
+      fi ;;
     *)
       if [[ "$scenario" != first-install && "$scenario" != first-failure ]]; then
         before '--no-recreate --pull never --wait --wait-timeout 180 postgres' 'SELECT version_num'
@@ -440,9 +467,16 @@ for scenario in success stopped-database database-start revision repeat config p
           grep -q 'manual recovery required' "$state/stderr"
         fi
       elif [[ "$expected" == 42 ]]; then
-        # Rolling back to a release that never managed Relay removes the
-        # container only; Relay data and keys are never touched.
-        require_command 'docker rm -f relay'
+        if [[ "$scenario" == legacy-relay-rollback ]]; then
+          # A pre-merge release gets its own Relay project back.
+          require_command '1.2.3|docker compose --env-file .env -f deploy/relay.compose.yml pull relay'
+          require_command '1.2.3|docker compose --env-file .env -f deploy/relay.compose.yml up -d --no-deps --force-recreate'
+          test -f "$state/legacy-relay-ready"
+        else
+          # Rolling back to a release that never managed Relay removes the
+          # container only; Relay data and keys are never touched.
+          require_command 'docker rm -f relay'
+        fi
         require_command '2.0.0|docker compose -f docker-compose.yml ps'
         for service in proxy dns core admin mdm mdm-init cert-init; do
           require_command "logs --no-color --tail=150 $service"
@@ -467,8 +501,14 @@ for scenario in success stopped-database database-start revision repeat config p
       else
         before '--exit-code-from mdm-init mdm-init' '--wait-timeout 180 mdm'
         before '--wait-timeout 180 mdm' '--wait-timeout 180 core'
-        # A successful normal deployment starts and health-gates Relay.
-        require_command 'docker compose --env-file .env -f deploy/relay.compose.yml up -d'
+        # A successful normal deployment starts and health-gates Relay from
+        # the base Compose project, after the rest of the stack.
+        require_command '2.0.0|docker compose -f docker-compose.yml up -d --no-deps --force-recreate --wait --wait-timeout 180 relay'
+        before '--wait-timeout 180 admin mdm core dns proxy' '--wait-timeout 180 relay'
+        test -f "$state/relay-ready"
+        if grep -Fq 'deploy/relay.compose.yml' "$state/commands"; then
+          echo 'New release used the pre-merge Relay project' >&2; exit 1
+        fi
         test "$(<"$repo_dir/.deploy/active-release")" = v2.0.0
         test "$(<"$repo_dir/.deploy/db-revision")" = newrev
         grep -Fxq 'VIDI_IMAGE_TAG=2.0.0' "$repo_dir/.deploy/image-tag.env"
@@ -498,4 +538,4 @@ for scenario in success stopped-database database-start revision repeat config p
   fi
   echo "PASS: $scenario"
 done
-echo 'Deployment rollback/order rehearsal passed (42 scenarios, no production contact).'
+echo 'Deployment rollback/order rehearsal passed (46 scenarios, no production contact).'

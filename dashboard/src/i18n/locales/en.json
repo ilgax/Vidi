@@ -59,6 +59,20 @@
     "greeting_morning_named": "Good morning, {name}",
     "greeting_afternoon_named": "Good afternoon, {name}",
     "greeting_evening_named": "Good evening, {name}",
+    "greeting_late_night": "Still up?",
+    "greetings": {
+      "late_night": ["Still up, {name}?", "Working late, {name}?"],
+      "morning": ["Good morning, {name}", "Morning, {name}", "Rise and shine, {name}"],
+      "afternoon": ["Good afternoon, {name}", "Afternoon, {name}"],
+      "evening": ["Good evening, {name}", "Evening, {name}"],
+      "day_0": "Happy Sunday, {name}",
+      "day_1": "Happy Monday, {name}",
+      "day_2": "Happy Tuesday, {name}",
+      "day_3": "Happy Wednesday, {name}",
+      "day_4": "Happy Thursday, {name}",
+      "day_5": "Happy Friday, {name}",
+      "day_6": "Happy Saturday, {name}"
+    },
     "status_calm": "Everything is running smoothly.",
     "status_attention": "{count} thing needs your attention | {count} things need your attention"
   },

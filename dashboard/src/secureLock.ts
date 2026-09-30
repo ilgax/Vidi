@@ -39,10 +39,9 @@ export function secureLockStatus(
   return 'securely_locked'
 }
 
+// Only Android shows a lock image; the iOS MDM DeviceLock command has no image.
 export function deviceLockRequest(platform: string, duration: number, message: string, imageUrl: string) {
-  return {
-    ...(platform === 'android' ? {} : { duration_mins: duration || null }),
-    message: message || null,
-    image_url: imageUrl || null,
-  }
+  return platform === 'android'
+    ? { message: message || null, image_url: imageUrl || null }
+    : { duration_mins: duration || null, message: message || null }
 }

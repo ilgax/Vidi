@@ -33,6 +33,8 @@ const previewClock = new Date(); previewClock.setHours(17, 30, 0, 0)
 const now = previewClock.getTime()
 const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString()
 const students = ['Ada Yılmaz', 'Deniz Kaya', 'Elif Demir', 'Ege Arslan', 'Maya Aydın', 'Can Yıldız', 'Zeynep Koç', 'Atlas Şahin', 'Defne Aksoy', 'Eren Çelik', 'Selin Güneş', 'Ali Eren'].map((name, i) => ({ id: `student-${i + 1}`, name: name.split(' ')[0], surname: name.split(' ')[1], is_active: i !== 9, role: 'student' }))
+const relayConfig = { fleet_enabled: false, endpoint: 'https://relay.vidi.ilgax.dev/.well-known/masque/udp/{target_host}/{target_port}/', additional_excluded_domains: [] }
+const relayOverrides = {}
 const devices = students.flatMap((s, i) => Array.from({ length: i < 6 ? 2 : 1 }, (_, j) => ({ id: `device-${i + 1}-${j}`, student_id: s.id, name: j ? 'iPad · Classroom' : 'Galaxy Tab S9', platform: j ? 'ios' : 'android', udid: `sample-${i}-${j}`, enrollment_status: 'enrolled', management_status: i === 1 ? 'offline' : 'online', dns_status: i === 1 ? 'silent' : 'active', vpn_suspected: false, enrolled_at: ago(25_000), last_seen: ago(i + 1), last_management_checkin: ago(i + 1), last_dns_at: ago(i + 2), model: j ? 'iPad' : 'SM-X710', blocked_count: 23, last_ip_type: 'residential', last_asn: 'AS9121' })))
 const groups = [{ id: 'group-1', name: 'Class 8A', member_ids: students.slice(0, 6).map(s => s.id) }, { id: 'group-2', name: 'Class 8B', member_ids: students.slice(6).map(s => s.id) }]
 const incidents = ['vpn_offline', 'vpn_repeated_interruptions', 'android_user_switch'].map((type, i) => ({ id: `00000000-0000-4000-8000-00000000000${i}`, type, audience: 'teacher', component: 'device', severity: i === 0 ? 'critical' : 'warning', state: 'active', student_id: students[i].id, device_id: devices[i * 2].id, student_name: `${students[i].name} ${students[i].surname}`, device_name: devices[i * 2].name, first_seen_at: ago(18 + i * 24), last_seen_at: ago(i + 1), resolved_at: null, healthy_since: null, acknowledged: false, requires_attention: true, suppressed: false, suppression_reason: '', occurrence_count: i + 1, recovery_count: 0, affected_count: 0, impacted: true, root_id: null, version: 1 }))
@@ -207,6 +209,15 @@ async function api(req, res) {
   if (path === '/teacher/categories') return send(categories)
   if (path.startsWith('/teacher/categories/')) { const c = categories.find(c => c.id === path.split('/').at(-1)); if (c) { if (body.student_id) c.student_mode = body.mode; else c.global_mode = body.mode; c.effective_mode = c.student_mode === 'inherit' ? c.global_mode : c.student_mode } return send(c) }
   if (path === '/teacher/schedules' || path === '/teacher/alerts') return send([])
+  if (path === '/teacher/relay/config') { if (req.method === 'PUT') Object.assign(relayConfig, body); return send(relayConfig) }
+  if (/^\/teacher\/devices\/[^/]+\/relay$/.test(path)) {
+    const device = path.split('/')[3]
+    if (req.method === 'PUT') relayOverrides[device] = body.override
+    const override = relayOverrides[device] ?? 'inherit'
+    const enabled = override === 'enabled' || (override === 'inherit' && relayConfig.fleet_enabled)
+    return send({ desired: { mode: override === 'disabled' ? 'disabled_by_override' : enabled ? 'strict' : 'disabled_by_fleet', override }, profile_state: enabled ? 'current' : 'missing', authentication: 'dedicated_pkcs12', health: enabled ? 'healthy' : override === 'disabled' ? 'disabled_by_override' : 'disabled_by_fleet', last_authenticated_at: enabled ? ago(3) : null, policy_state: 'healthy' })
+  }
+  if (/^\/teacher\/devices\/[^/]+\/network-activity$/.test(path)) return send({ source: 'relay', window_hours: 24, truncated: false, buckets: ['youtube.com', 'wikipedia.org', 'khanacademy.org'].flatMap((hostname, i) => [1, 3, 6].map(h => ({ start: new Date(Date.now() - h * 3600_000).toISOString(), hostname, ip: '', transport: 'tcp', decision: 'allow', connections: 4 + i, blocked: i === 0 ? 1 : 0, uploaded: 40_000 * (i + 1), downloaded: 900_000 * (3 - i), flow_milliseconds: 60_000 }))) })
   // Unsupported actions fail visibly; they never reach a real service.
   return send({ detail: 'This action is not available in the local UI preview.' }, 501)
 }

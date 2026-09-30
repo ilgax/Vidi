@@ -31,10 +31,10 @@ every iPad uses Relay.
 
 ## Deployment
 
-Started by `deploy/production/deploy.sh` as a normal production service through
-`deploy/relay.compose.yml` (separate Compose project, external `vidi-data`
-network, read-only root, non-root UID 65532, capability drop, resource limits
-and health checks). Required host configuration:
+Started by `deploy/production/deploy.sh` as the `relay` service of the base
+`docker-compose.yml` (`data` network only, read-only root, non-root UID 65532,
+capability drop, resource limits and health checks). The local development
+stack excludes it. Required host configuration, checked by `deploy.sh`:
 
 - `RELAY_DATABASE_URL` — dedicated least-privilege Relay DB role.
 - `RELAY_PUBLIC_IP` — public listener address.

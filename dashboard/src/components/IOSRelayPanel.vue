@@ -13,7 +13,7 @@
         <details v-if="config" class="text-sm"><summary class="cursor-pointer">{{ text.fleet }}</summary>
           <form class="space-y-3 pt-3" @submit.prevent="saveConfig">
             <label class="flex gap-2"><input v-model="config.fleet_enabled" type="checkbox" :disabled="busy" />{{ text.fleetEnabled }}</label>
-            <label class="block">{{ text.endpoint }}<input v-model="config.endpoint" class="input mt-1" required :disabled="busy" /></label>
+            <label class="block">{{ text.endpoint }}<input :value="config.endpoint" class="input mt-1" readonly /></label>
             <label class="block">{{ text.certificateDays }}<input v-model.number="config.certificate_days" class="input mt-1" type="number" min="7" max="90" required :disabled="busy" /></label>
             <label class="block">{{ text.renewDays }}<input v-model.number="config.renew_before_days" class="input mt-1" type="number" min="1" :max="Math.min(14, (config.certificate_days ?? 30) - 1)" required :disabled="busy" /></label>
             <label class="block">{{ text.exclusions }}<textarea v-model="exclusions" class="input mt-1" rows="3" maxlength="4096" :disabled="busy" /></label>
@@ -55,10 +55,19 @@ async function load() {
   const current = ++generation
   busy.value = true; error.value = false
   try {
-    const [s, a, c] = await Promise.all([api.get(`/teacher/devices/${props.deviceId}/relay`), api.get(`/teacher/devices/${props.deviceId}/network-activity`), api.get('/teacher/relay/config')])
+    // Each source renders independently: an activity or configuration outage
+    // must not hide the device status and override controls.
+    const [s, a, c] = await Promise.allSettled([api.get(`/teacher/devices/${props.deviceId}/relay`), api.get(`/teacher/devices/${props.deviceId}/network-activity`), api.get('/teacher/relay/config')])
     if (current !== generation) return
-    status.value = s.data; override.value = s.data.desired.override; activity.value = a.data; config.value = c?.data ? {...c.data, certificate_days: c.data.certificate_days || 30, renew_before_days: c.data.renew_before_days || 7} : null; exclusions.value = config.value?.additional_excluded_domains.join('\n') ?? ''
-  } catch { if (current === generation) error.value = true } finally { if (current === generation) busy.value = false }
+    // Core wraps every JSON response in {data: ...}.
+    const payload = <T,>(result: PromiseSettledResult<{data: {data?: T}}>) => result.status === 'fulfilled' ? result.value.data?.data ?? null : null
+    const nextStatus = payload<RelayStatus>(s), nextActivity = payload<RelayActivity>(a), nextConfig = payload<RelayConfig>(c)
+    if (nextStatus?.desired) { status.value = nextStatus; override.value = nextStatus.desired.override }
+    if (nextActivity) activity.value = nextActivity
+    if (nextConfig) { config.value = {...nextConfig, certificate_days: nextConfig.certificate_days || 30, renew_before_days: nextConfig.renew_before_days || 7}; exclusions.value = (nextConfig.additional_excluded_domains ?? []).join('\n') }
+    error.value = !nextStatus?.desired || !nextActivity || !nextConfig
+  } catch { if (current === generation) error.value = true
+  } finally { if (current === generation) busy.value = false }
 }
 async function saveOverride() { busy.value = true; error.value = false; try { await api.put(`/teacher/devices/${props.deviceId}/relay`, {override: override.value}); await load() } catch { error.value = true } finally { busy.value = false } }
 async function saveConfig() { if (!config.value) return; busy.value = true; error.value = false; try { await api.put('/teacher/relay/config', {...config.value, additional_excluded_domains: exclusions.value.split(/[\n,]/).map(s => s.trim()).filter(Boolean)}); await load() } catch { error.value = true } finally { busy.value = false } }

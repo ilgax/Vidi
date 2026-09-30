@@ -7,6 +7,33 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OBSOLETE_GATES = ("RELAY_PROFILE_DELIVERY_ENABLED", "RELAY_ENABLED")
+# Values the base file requires for unrelated services.
+BASE_REQUIRED = {
+    "NANOMDM_READER_PASSWORD": "fixture",
+    "NANOMDM_POSTGRES_PASSWORD": "fixture",
+    "DNS_PROXY_AUTH_KEY": "fixture",
+    "DAY2_ENV_FILE": "/dev/null",
+}
+
+
+def compose_environment(values):
+    import os
+
+    relay = ("RELAY_DATABASE_URL", "RELAY_PUBLIC_IP", "RELAY_TLS_DIRECTORY", "RELAY_AUTH_DIRECTORY")
+    inherited = {key: value for key, value in os.environ.items() if key not in relay}
+    return {**inherited, **BASE_REQUIRED, **values}
+
+
+def base_compose_config(values):
+    result = subprocess.run(
+        ["docker", "compose", "-f", "docker-compose.yml", "config", "--format", "json"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=compose_environment(values),
+    )
+    return json.loads(result.stdout)
 
 
 class RelayDeploymentContract(unittest.TestCase):
@@ -61,9 +88,9 @@ class RelayDeploymentContract(unittest.TestCase):
         dataplane = (ROOT / "services/relay/internal/dataplane/server.go").read_text()
         self.assertIn(const, dataplane)
         self.assertNotIn("relay.umitylmz.com", dataplane)
-        compose = (ROOT / "deploy/relay.compose.yml").read_text()
-        self.assertIn("relay.vidi.ilgax.dev", compose)
+        compose = (ROOT / "docker-compose.yml").read_text()
         self.assertNotIn("relay.umitylmz.com", compose)
+        self.assertFalse((ROOT / "deploy/relay.compose.yml").exists())
         doc = (ROOT / "docs/ios-network-relay.md").read_text()
         self.assertIn("relay.vidi.ilgax.dev", doc)
         self.assertIn("vidi.ilgax.dev", doc)
@@ -77,47 +104,52 @@ class RelayDeploymentContract(unittest.TestCase):
         self.assertIn("value->>'endpoint' = :old_endpoint", migration)
 
     def test_direct_h3_topology_and_normal_production_service(self):
-        import os
-
-        result = subprocess.run(
-            [
-                "docker",
-                "compose",
-                "-f",
-                str(ROOT / "deploy/relay.compose.yml"),
-                "config",
-                "--format",
-                "json",
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-            env={
-                **os.environ,
+        config = base_compose_config(
+            {
                 "VIDI_IMAGE_TAG": "1.5.2",
                 "RELAY_DATABASE_URL": "postgres://fixture/relay",
                 "RELAY_PUBLIC_IP": "192.0.2.10",
                 "RELAY_TLS_DIRECTORY": "/tmp/relay-tls",
                 "RELAY_AUTH_DIRECTORY": "/tmp/relay-auth",
-            },
+            }
         )
-        config = json.loads(result.stdout)
         relay = config["services"]["relay"]
         # No opt-in Compose profile and no rollout environment switch remain.
         self.assertNotIn("profiles", relay)
         self.assertNotIn("RELAY_ENABLED", relay["environment"])
-        self.assertEqual(relay["environment"]["DATABASE_URL"], "postgres://fixture/relay")
+        self.assertEqual(relay["environment"], {"DATABASE_URL": "postgres://fixture/relay"})
         public = [p for p in relay["ports"] if p["host_ip"] != "127.0.0.1"]
         self.assertEqual(len(public), 1)
+        self.assertEqual(public[0]["host_ip"], "192.0.2.10")
         self.assertEqual(public[0]["protocol"], "udp")
         self.assertEqual(public[0]["published"], "443")
-        self.assertTrue(relay["volumes"][0]["read_only"])
+        self.assertEqual(public[0]["target"], 8443)
+        mounts = {volume["target"]: volume for volume in relay["volumes"]}
+        self.assertEqual(set(mounts), {"/run/relay-tls", "/run/relay-auth"})
+        for target, source in (
+            ("/run/relay-tls", "/tmp/relay-tls"),
+            ("/run/relay-auth", "/tmp/relay-auth"),
+        ):
+            self.assertEqual(mounts[target]["type"], "bind")
+            self.assertEqual(mounts[target]["source"], source)
+            self.assertTrue(mounts[target]["read_only"])
         self.assertEqual(relay["image"], "ghcr.io/ilgax/vidi-relay:1.5.2")
+        self.assertEqual(relay["container_name"], "relay")
         self.assertEqual(relay["user"], "65532:65532")
         self.assertTrue(relay["read_only"])
         self.assertEqual(relay["cap_drop"], ["ALL"])
-        self.assertIn("data", relay["networks"])
+        self.assertEqual(relay["security_opt"], ["no-new-privileges:true"])
+        # Relay reaches only PostgreSQL; never the nginx/backend networks.
+        self.assertEqual(set(relay["networks"]), {"data"})
         self.assertEqual(config["networks"]["data"]["name"], "vidi-data")
+        self.assertEqual(relay["depends_on"]["postgres"]["condition"], "service_healthy")
+        self.assertEqual(relay["healthcheck"]["test"], ["CMD", "/relay", "--healthcheck"])
+        # The proxy keeps TCP/443 only; UDP/443 belongs to the Relay listener.
+        proxy_ports = config["services"]["proxy"]["ports"]
+        self.assertTrue(all(port["protocol"] == "tcp" for port in proxy_ports))
+        # The issuing key and storage keyring are never mounted into Relay.
+        self.assertNotIn("relay-issuer", json.dumps(relay))
+        self.assertNotIn("relay-storage", json.dumps(relay))
         auth = (ROOT / "services/relay/internal/dataplane/auth.go").read_text()
         # The fail-closed test double still exists, but production never selects it.
         self.assertIn("UnconfiguredAuthenticator", auth)
@@ -135,35 +167,74 @@ class RelayDeploymentContract(unittest.TestCase):
         self.assertIn("AuthorizationMaxAge", mtls)
 
     def test_legacy_env_keys_are_harmless_during_upgrade(self):
-        import os
-
         # A production .env upgraded from a previous release may still contain the
         # removed switches. They must not be required or fatal anywhere.
-        result = subprocess.run(
-            [
-                "docker",
-                "compose",
-                "-f",
-                str(ROOT / "deploy/relay.compose.yml"),
-                "config",
-                "--quiet",
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-            env={
-                **os.environ,
+        config = base_compose_config(
+            {
                 "VIDI_IMAGE_TAG": "1.5.2",
                 "RELAY_DATABASE_URL": "postgres://fixture/relay",
                 "RELAY_PUBLIC_IP": "192.0.2.10",
                 "RELAY_TLS_DIRECTORY": "/tmp/relay-tls",
                 "RELAY_AUTH_DIRECTORY": "/tmp/relay-auth",
                 **{gate: "true" for gate in OBSOLETE_GATES},
-            },
+            }
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("RELAY_ENABLED", config["services"]["relay"]["environment"])
 
-    def test_relay_compose_loads_the_deployment_env_explicitly(self):
+    def test_unconfigured_relay_keeps_the_base_compose_file_usable(self):
+        # Development, CI and backup tooling parse the base file without Relay
+        # infrastructure; deploy.sh refuses these inert fallbacks instead.
+        relay = base_compose_config({})["services"]["relay"]
+        self.assertEqual(relay["environment"]["DATABASE_URL"], "")
+        listener = [p for p in relay["ports"] if p["protocol"] == "udp"]
+        self.assertEqual(listener[0]["host_ip"], "127.0.0.1")
+        self.assertTrue(all(volume["type"] == "volume" for volume in relay["volumes"]))
+        development = subprocess.run(
+            [
+                "docker", "compose", "-f", "docker-compose.yml",
+                "-f", "docker-compose.dev.yml", "config", "--services",
+            ],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+            env=compose_environment({}),
+        )
+        self.assertNotIn("relay", development.stdout.split())
+
+    def test_deploy_refuses_unconfigured_relay_infrastructure(self):
+        import tempfile
+
+        deploy = (ROOT / "deploy/production/deploy.sh").read_text()
+        functions = deploy.split("compose() {", 1)[1].split("# Foreground one-shot", 1)[0]
+        script = "compose() {" + functions + "\nrequire_relay_configuration\n"
+        configured = {
+            "RELAY_DATABASE_URL": "postgres://fixture/relay",
+            "RELAY_PUBLIC_IP": "192.0.2.10",
+            "RELAY_TLS_DIRECTORY": "/tmp/relay-tls",
+            "RELAY_AUTH_DIRECTORY": "/tmp/relay-auth",
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docker-compose.yml").write_bytes((ROOT / "docker-compose.yml").read_bytes())
+            accepted = subprocess.run(
+                ["bash", "-c", script], cwd=root, check=False, capture_output=True,
+                text=True, env=compose_environment(configured),
+            )
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            for name in configured:
+                partial = {key: value for key, value in configured.items() if key != name}
+                refused = subprocess.run(
+                    ["bash", "-c", script], cwd=root, check=False, capture_output=True,
+                    text=True, env=compose_environment(partial),
+                )
+                self.assertNotEqual(refused.returncode, 0, name)
+                self.assertIn("Missing Relay configuration: " + name, refused.stderr)
+                # Only variable names are reported, never resolved values.
+                self.assertNotIn("postgres://fixture/relay", refused.stderr)
+
+    def test_legacy_relay_compose_loads_the_deployment_env_explicitly(self):
+        # Rollback targets predating the merge run Relay from deploy/.
         deploy = (ROOT / "deploy/production/deploy.sh").read_text()
         self.assertIn(
             "docker compose --env-file .env -f deploy/relay.compose.yml", deploy
@@ -209,26 +280,33 @@ class RelayDeploymentContract(unittest.TestCase):
 
     def test_relay_is_started_by_normal_production_deployment(self):
         deploy = (ROOT / "deploy/production/deploy.sh").read_text()
-        self.assertIn("--env-file .env -f deploy/relay.compose.yml", deploy)
-        self.assertIn("relay_compose config --quiet", deploy)
+        self.assertIn("base) compose \"$@\" ;;", deploy)
+        self.assertIn("require_relay_configuration\n", deploy)
+        self.assertIn('if [[ "$relay_layout" != base ]]', deploy)
         self.assertIn("relay_compose pull relay", deploy)
-        self.assertIn("relay_compose up -d", deploy)
+        self.assertIn("relay_compose up -d --no-deps --force-recreate --wait", deploy)
         self.assertIn("relay_compose logs", deploy)
         self.assertNotIn("--profile relay-canary", deploy)
         # Normal deployment never depends on the unbundled control overlay.
         self.assertNotIn("relay-control.compose.yml", deploy)
         bundle = (ROOT / "deploy/production/release-bundle.py").read_text()
-        self.assertIn('"deploy/relay.compose.yml"', bundle)
+        self.assertIn('LEGACY_FILES = ("deploy/relay.compose.yml",)', bundle)
         self.assertIn('"deploy/sync-relay-certificates.sh"', bundle)
         self.assertIn('"deploy/relay-tls-generation.sh"', bundle)
         self.assertNotIn("relay-control.compose.yml", bundle)
 
     def test_rollback_removes_relay_only_for_a_pre_relay_release(self):
         deploy = (ROOT / "deploy/production/deploy.sh").read_text()
-        self.assertIn("relay_managed=true", deploy)
-        self.assertIn("relay_is_available()", deploy)
+        self.assertIn("detect_relay_layout()", deploy)
+        self.assertIn("relay_layout=legacy", deploy)
+        self.assertIn("relay_layout=none", deploy)
         self.assertIn("remove_unmanaged_relay()", deploy)
-        self.assertIn('if [[ "$relay_managed" == true ]]', deploy)
+        self.assertIn('if [[ "$relay_layout" != none ]]', deploy)
+        # A container from the other layout's project is replaced, not reused.
+        adopt = deploy.split("adopt_relay_container() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("base) expected=vidi ;;", adopt)
+        self.assertIn("legacy) expected=vidi-relay ;;", adopt)
+        self.assertIn("remove_unmanaged_relay", adopt)
         # Removing an unmanaged Relay container must not touch its data.
         remove = deploy.split("remove_unmanaged_relay()", 1)[1].split("}", 1)[0]
         self.assertIn("docker rm -f relay", remove)
@@ -330,7 +408,7 @@ class RelayDeploymentContract(unittest.TestCase):
         self.assertIn("type=semver,pattern={{version}}", workflow)
         self.assertFalse((ROOT / ".github/workflows/release-relay.yml").exists())
         bundle = (ROOT / "deploy/production/release-bundle.py").read_text()
-        self.assertIn('"deploy/relay.compose.yml"', bundle)
+        self.assertIn('"docker-compose.yml"', bundle)
         self.assertIn('"deploy/relay-grants.sql"', bundle)
 
     def test_sensitive_storage_contract_is_shared(self):
