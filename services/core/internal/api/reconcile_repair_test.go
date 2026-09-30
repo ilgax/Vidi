@@ -167,14 +167,12 @@ func TestRepairToken_VerifyValidAndCrossDeviceRejected(t *testing.T) {
 				*dest[0].(*uuid.UUID) = deviceID
 				*dest[1].(*bool) = false
 				*dest[2].(**time.Time) = nil
-				*dest[3].(**time.Time) = nil
 				return nil
 			}}
 		},
 	}
-	got, ok, err := verifyRepairToken(token)
+	got, err := verifyRepairToken(context.Background(), token)
 	require.NoError(t, err)
-	assert.True(t, ok)
 	assert.Equal(t, deviceID, got)
 }
 
@@ -187,16 +185,14 @@ func TestRepairToken_RevokedRejected(t *testing.T) {
 				*dest[0].(*uuid.UUID) = deviceID
 				*dest[1].(*bool) = true // revoked
 				*dest[2].(**timeT2) = nil
-				*dest[3].(**timeT2) = nil
 				return nil
 			}}
 		},
 	}
 	defer func() { db.Pool = old }()
 
-	_, ok, err := verifyRepairToken("some-valid-looking-token")
+	_, err := verifyRepairToken(context.Background(), "some-valid-looking-token")
 	require.Error(t, err)
-	assert.False(t, ok)
 }
 
 func TestRepairToken_InvalidRejected(t *testing.T) {
@@ -208,13 +204,11 @@ func TestRepairToken_InvalidRejected(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	_, ok, err := verifyRepairToken("short")
+	_, err := verifyRepairToken(context.Background(), "short")
 	assert.Error(t, err)
-	assert.False(t, ok)
 
-	_, ok, err = verifyRepairToken(strings.Repeat("a", 40))
+	_, err = verifyRepairToken(context.Background(), strings.Repeat("a", 40))
 	assert.Error(t, err)
-	assert.False(t, ok)
 }
 
 // ── Fix Issue page + job HTTP ────────────────────────────────────────────────
@@ -247,7 +241,6 @@ func TestFixIssuePageEmbedsVerifiedToken(t *testing.T) {
 					*dest[0].(*uuid.UUID) = deviceID
 					*dest[1].(*bool) = false
 					*dest[2].(**time.Time) = nil
-					*dest[3].(**time.Time) = nil
 					return nil
 				}}
 			}
@@ -291,7 +284,6 @@ func TestFixIssueJob_ScopedToOwnDevice(t *testing.T) {
 					*dest[0].(*uuid.UUID) = deviceID
 					*dest[1].(*bool) = false
 					*dest[2].(**timeT2) = nil
-					*dest[3].(**timeT2) = nil
 					return nil
 				}}
 			}

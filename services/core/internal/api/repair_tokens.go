@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -38,11 +39,7 @@ var errRepairTokenInvalid = fmt.Errorf("invalid repair token")
 // createRepairToken generates a new random repair token for a device and
 // stores its SHA-256 hash.
 func createRepairToken(deviceID uuid.UUID) (string, error) {
-	return createRepairTokenWithPool(context.Background(), db.Pool, deviceID)
-}
-
-func createRepairTokenWithPool(ctx context.Context, pool db.DB, deviceID uuid.UUID) (string, error) {
-	return createRepairTokenWithExecutor(ctx, pool, deviceID)
+	return createRepairTokenWithExecutor(context.Background(), db.Pool, deviceID)
 }
 
 func createRepairTokenWithExecutor(ctx context.Context, exec sqlExecutor, deviceID uuid.UUID) (string, error) {
@@ -72,29 +69,26 @@ func repairTokenHash(raw string) string {
 
 // verifyRepairToken resolves the device for a raw repair token, rejecting
 // revoked, expired, or unknown tokens.
-func verifyRepairToken(raw string) (uuid.UUID, bool, error) {
+func verifyRepairToken(ctx context.Context, raw string) (uuid.UUID, error) {
 	raw = strings.TrimSpace(raw)
 	if len(raw) < 16 {
-		return uuid.Nil, false, errRepairTokenInvalid
+		return uuid.Nil, errRepairTokenInvalid
 	}
-	hash := repairTokenHash(raw)
 	var deviceID uuid.UUID
 	var revoked bool
 	var expiresAt *time.Time
-	var lastUsedAt *time.Time
-	err := db.Pool.QueryRow(context.Background(),
-		`SELECT device_id, revoked, expires_at, last_used_at FROM repair_tokens WHERE token_hash = $1`,
-		hash,
-	).Scan(&deviceID, &revoked, &expiresAt, &lastUsedAt)
+	err := dbForContext(ctx).QueryRow(ctx,
+		`SELECT device_id, revoked, expires_at FROM repair_tokens WHERE token_hash = $1`,
+		repairTokenHash(raw),
+	).Scan(&deviceID, &revoked, &expiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, errRepairTokenInvalid
+	}
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			return uuid.Nil, false, errRepairTokenInvalid
-		}
-		return uuid.Nil, false, fmt.Errorf("read repair token: %w", err)
+		return uuid.Nil, fmt.Errorf("read repair token: %w", err)
 	}
 	if revoked || (expiresAt != nil && expiresAt.Before(time.Now())) {
-		return uuid.Nil, false, errRepairTokenInvalid
+		return uuid.Nil, errRepairTokenInvalid
 	}
-	_ = lastUsedAt
-	return deviceID, true, nil
+	return deviceID, nil
 }

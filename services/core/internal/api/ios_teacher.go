@@ -425,13 +425,7 @@ func ownedIOSDevice(w http.ResponseWriter, r *http.Request, t teacherCtx) (uuid.
 	if !ok {
 		return uuid.Nil, "", "", false
 	}
-	owned, err := deviceOwned(r.Context(), dbForContext(r.Context()), deviceID, t)
-	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return uuid.Nil, "", "", false
-	}
-	if !owned {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !requireOwnedDevice(w, r, deviceID, t) {
 		return uuid.Nil, "", "", false
 	}
 	var udid, platform string

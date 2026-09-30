@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,7 +138,7 @@ func TestClassifyMediaActivitiesReportsEveryRejectedInterval(t *testing.T) {
 	if len(rejectedIntervals) != 2 {
 		t.Fatalf("multi rejected intervals = %v, want 2", rejectedIntervals)
 	}
-	if !containsString(rejectedIntervals, "not-a-uuid") {
+	if !slices.Contains(rejectedIntervals, "not-a-uuid") {
 		t.Fatalf("unparseable interval id was not reported: %v", rejectedIntervals)
 	}
 
@@ -226,7 +227,7 @@ func TestClassifyMediaActivitiesDropsInvalidIntervals(t *testing.T) {
 		if valid[0].Intervals[0].ID.String() == originalIntervalID {
 			t.Fatalf("%s: invalid interval was accepted", name)
 		}
-		if !containsString(rejectedIntervals, expectedRejectedID) {
+		if !slices.Contains(rejectedIntervals, expectedRejectedID) {
 			t.Fatalf("%s: invalid interval was not explicitly rejected: %v", name, rejectedIntervals)
 		}
 	}
@@ -666,5 +667,16 @@ func TestCleanupMediaActivitiesUsesThirtyDayIntervalCutoff(t *testing.T) {
 	expected := now.UTC().Add(-30 * 24 * time.Hour)
 	if !cutoff.Equal(expected) {
 		t.Fatalf("cleanup cutoff = %s, want %s", cutoff, expected)
+	}
+}
+
+func TestClassifyMediaActivitiesRejectsNULMetadata(t *testing.T) {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+	input := mediaTestInput(now)
+	title := "Song\x00"
+	input.Title = &title
+	valid, rejectedActivities, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
+	if len(valid) != 0 || len(rejectedActivities) != 1 {
+		t.Fatalf("valid=%d rejected=%d", len(valid), len(rejectedActivities))
 	}
 }

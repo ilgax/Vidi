@@ -6,13 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"sync"
 	"time"
 
 	"core/internal/integrity"
-
-	"github.com/google/uuid"
 )
 
 // ── Global decoder ────────────────────────────────────────────────────────────
@@ -190,26 +187,6 @@ func HandleIntegrityVerify(w http.ResponseWriter, r *http.Request) {
 		// token immediately.
 		writeJSON(w, http.StatusOK, integrityVerifyResponse{State: result.State})
 	}
-}
-
-// authenticatedDeviceToken parses the HMAC-signed X-Device-ID header and
-// returns the canonical device UUID. It mirrors authenticatedDevPortalDevice
-// without the dev-portal gating so the integrity endpoints share the exact
-// existing device-authentication path.
-func authenticatedDeviceToken(r *http.Request) (uuid.UUID, int, string) {
-	rawHeader := r.Header.Get("X-Device-ID")
-	if rawHeader == "" {
-		return uuid.Nil, http.StatusBadRequest, "missing X-Device-ID"
-	}
-	deviceIDStr, err := checkDeviceToken(rawHeader, os.Getenv("SECRET_KEY"), os.Getenv("SECRET_KEY_K1"))
-	if err != nil {
-		return uuid.Nil, http.StatusUnauthorized, "invalid or unauthorized device token"
-	}
-	deviceID, err := uuid.Parse(deviceIDStr)
-	if err != nil {
-		return uuid.Nil, http.StatusBadRequest, "invalid device id"
-	}
-	return deviceID, 0, ""
 }
 
 // StartIntegrityCleanup periodically prunes expired integrity challenges so

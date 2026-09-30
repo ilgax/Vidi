@@ -252,6 +252,24 @@ func deviceOwned(ctx context.Context, pool db.DB, deviceID uuid.UUID, t teacherC
 	return createdBy == t.ID, nil
 }
 
+// requireOwnedDevice writes the error response and returns false unless the
+// teacher owns the device. A lookup failure is an outage, not a missing device.
+func requireOwnedDevice(w http.ResponseWriter, r *http.Request, deviceID uuid.UUID, t teacherCtx) bool {
+	owned, err := deviceOwned(r.Context(), dbForContext(r.Context()), deviceID, t)
+	switch {
+	case isNoRows(err):
+		http.Error(w, "device not found", http.StatusNotFound)
+	case err != nil:
+		slog.Error("device ownership lookup failed", "device_id", deviceID, "err", err)
+		http.Error(w, "device lookup unavailable", http.StatusServiceUnavailable)
+	case !owned:
+		http.Error(w, "forbidden", http.StatusForbidden)
+	default:
+		return true
+	}
+	return false
+}
+
 type scanner interface {
 	Scan(dest ...any) error
 }

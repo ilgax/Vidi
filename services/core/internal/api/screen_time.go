@@ -14,7 +14,6 @@ import (
 	_ "time/tzdata" // Embed IANA zones in the minimal Core runtime image.
 
 	"core/internal/db"
-	"core/internal/security"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -175,13 +174,7 @@ func HandleTeacherCreateScreenTimeRequest(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
-	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return
-	}
-	if !owned {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !requireOwnedDevice(w, r, deviceID, t) {
 		return
 	}
 
@@ -201,7 +194,8 @@ func HandleTeacherCreateScreenTimeRequest(w http.ResponseWriter, r *http.Request
 	responseCode := http.StatusAccepted
 	replayed := false
 	operationID, err := acceptDeviceOperation(r, deviceID, "screen_time", struct{}{}, &responseCode, func(executor sqlExecutor) error {
-		if _, err := executor.Exec(r.Context(),
+		var err error
+		if _, err = executor.Exec(r.Context(),
 			`UPDATE screen_time_requests
 			 SET status = 'expired', failure_code = 'expired'
 			 WHERE device_id = $1 AND status = 'pending' AND expires_at <= $2`,
@@ -305,13 +299,7 @@ func HandleTeacherGetScreenTime(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
-	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return
-	}
-	if !owned {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !requireOwnedDevice(w, r, deviceID, t) {
 		return
 	}
 	now := time.Now().UTC()
@@ -461,14 +449,9 @@ func readScreenTimeEntries(ctx context.Context, requestID uuid.UUID) ([]screenTi
 }
 
 func deviceIDFromCheckin(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
-	rawHeader := r.Header.Get("X-Device-ID")
-	if rawHeader == "" {
-		http.Error(w, "missing X-Device-ID", http.StatusBadRequest)
-		return uuid.Nil, false
-	}
-	deviceID, err := security.VerifyDeviceToken(rawHeader, jwtSecret(), os.Getenv("SECRET_KEY_K1"))
-	if err != nil {
-		http.Error(w, "invalid or unauthorized device token", http.StatusUnauthorized)
+	deviceID, status, message := authenticatedDeviceToken(r)
+	if status != 0 {
+		http.Error(w, message, status)
 		return uuid.Nil, false
 	}
 	return deviceID, true
@@ -483,7 +466,8 @@ func HandleScreenTimeCheckin(w http.ResponseWriter, r *http.Request) {
 	var body screenTimeCheckinRequest
 	decoder := json.NewDecoder(r.Body)
 	if err := decoder.Decode(&body); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "request body too large") {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 		} else {
 			http.Error(w, "invalid request body", http.StatusBadRequest)

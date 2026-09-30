@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -349,7 +348,7 @@ func HandleSetRelay(w http.ResponseWriter, r *http.Request) {
 		Override relayconfig.Override `json:"override"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	if decodeRelayRequest(r, &request) != nil || request.Override != relayconfig.Inherit && request.Override != relayconfig.Enabled && request.Override != relayconfig.Disabled {
+	if decodeStrictJSON(r, &request) != nil || request.Override != relayconfig.Inherit && request.Override != relayconfig.Enabled && request.Override != relayconfig.Disabled {
 		http.Error(w, "invalid relay override", http.StatusBadRequest)
 		return
 	}
@@ -395,7 +394,7 @@ func HandleRelayConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	var c relayconfig.Config
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
-	if decodeRelayRequest(r, &c) != nil || c.FleetEnabled == nil {
+	if decodeStrictJSON(r, &c) != nil || c.FleetEnabled == nil {
 		http.Error(w, "invalid relay configuration", http.StatusBadRequest)
 		return
 	}
@@ -469,17 +468,4 @@ func HandleRelayActivity(w http.ResponseWriter, r *http.Request) {
 		source = "relay"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"source": source, "buckets": buckets, "window_hours": 24, "truncated": len(buckets) == 2000})
-}
-
-func decodeRelayRequest(r *http.Request, target any) error {
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		return err
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return errors.New("invalid relay request")
-	}
-	return nil
 }

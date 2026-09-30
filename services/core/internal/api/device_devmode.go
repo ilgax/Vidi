@@ -1,59 +1,29 @@
 package api
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
 	"net/http"
 	"os"
-	"strings"
 
 	"github.com/google/uuid"
+
+	"core/internal/security"
 )
 
-func authenticatedDevPortalDevice(r *http.Request) (uuid.UUID, int, string) {
-	rawHeader := r.Header.Get("X-Device-ID")
-	if rawHeader == "" {
+// verifyDeviceHeader authenticates the HMAC-signed X-Device-ID header shared by
+// every device endpoint, accepting the rotation fallback secret.
+func verifyDeviceHeader(r *http.Request) (uuid.UUID, error) {
+	return security.VerifyDeviceToken(r.Header.Get("X-Device-ID"), jwtSecret(), os.Getenv("SECRET_KEY_K1"))
+}
+
+// authenticatedDeviceToken returns the device UUID, or the status and message
+// the caller should respond with.
+func authenticatedDeviceToken(r *http.Request) (uuid.UUID, int, string) {
+	if r.Header.Get("X-Device-ID") == "" {
 		return uuid.Nil, http.StatusBadRequest, "missing X-Device-ID"
 	}
-
-	deviceIDStr, err := checkDeviceToken(rawHeader, os.Getenv("SECRET_KEY"), os.Getenv("SECRET_KEY_K1"))
+	deviceID, err := verifyDeviceHeader(r)
 	if err != nil {
 		return uuid.Nil, http.StatusUnauthorized, "invalid or unauthorized device token"
 	}
-
-	deviceID, err := uuid.Parse(deviceIDStr)
-	if err != nil {
-		return uuid.Nil, http.StatusBadRequest, "invalid device id"
-	}
 	return deviceID, 0, ""
-}
-
-// checkDeviceToken verifies a Vidi v1 HMAC-signed device token.
-// Format: "v1.<device_uuid>.<hex_hmac_sha256>"
-func checkDeviceToken(tokenStr, primarySecret, fallbackSecret string) (string, error) {
-	parts := strings.Split(tokenStr, ".")
-	if len(parts) != 3 || parts[0] != "v1" {
-		return "", errors.New("invalid token format")
-	}
-	prefix := parts[0]
-	deviceID := parts[1]
-	signature := parts[2]
-	msg := prefix + "." + deviceID
-
-	checkHMAC := func(secret string) bool {
-		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write([]byte(msg))
-		expected := hex.EncodeToString(mac.Sum(nil))
-		return hmac.Equal([]byte(signature), []byte(expected))
-	}
-
-	if primarySecret != "" && checkHMAC(primarySecret) {
-		return deviceID, nil
-	}
-	if fallbackSecret != "" && checkHMAC(fallbackSecret) {
-		return deviceID, nil
-	}
-	return "", errors.New("invalid token signature")
 }

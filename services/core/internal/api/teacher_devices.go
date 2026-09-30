@@ -291,13 +291,7 @@ func HandleTeacherUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Ownership check first.
-	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
-	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return
-	}
-	if !owned {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !requireOwnedDevice(w, r, deviceID, t) {
 		return
 	}
 
@@ -340,13 +334,7 @@ func HandleTeacherDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
-	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return
-	}
-	if !owned {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !requireOwnedDevice(w, r, deviceID, t) {
 		return
 	}
 
@@ -429,13 +417,7 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
-	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return
-	}
-	if !owned {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !requireOwnedDevice(w, r, deviceID, t) {
 		return
 	}
 
@@ -566,13 +548,7 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
-	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return
-	}
-	if !owned {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !requireOwnedDevice(w, r, deviceID, t) {
 		return
 	}
 

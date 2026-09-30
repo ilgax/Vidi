@@ -23,7 +23,19 @@ const policyBodyLimit = 16 * 1024
 // decodeSingleJSON accepts exactly one JSON value and rejects a second value
 // or any non-whitespace trailing bytes.
 func decodeSingleJSON(r *http.Request, target any) error {
+	return decodeJSONBody(r, target, false)
+}
+
+// decodeStrictJSON is decodeSingleJSON that also rejects unknown fields.
+func decodeStrictJSON(r *http.Request, target any) error {
+	return decodeJSONBody(r, target, true)
+}
+
+func decodeJSONBody(r *http.Request, target any, disallowUnknown bool) error {
 	decoder := json.NewDecoder(r.Body)
+	if disallowUnknown {
+		decoder.DisallowUnknownFields()
+	}
 	if err := decoder.Decode(target); err != nil {
 		return err
 	}

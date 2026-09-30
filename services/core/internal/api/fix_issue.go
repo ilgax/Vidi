@@ -25,8 +25,8 @@ func HandleFixIssuePage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	deviceID, ok, err := verifyRepairToken(token)
-	if err != nil || !ok {
+	deviceID, err := verifyRepairToken(r.Context(), token)
+	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -141,9 +141,8 @@ func templateActionText(s string) string {
 }
 
 // fixIssueTokenFromRequest authenticates the repair capability header.
-func fixIssueTokenFromRequest(r *http.Request) (uuid.UUID, bool, error) {
-	token := r.Header.Get("X-Repair-Token")
-	return verifyRepairToken(token)
+func fixIssueTokenFromRequest(r *http.Request) (uuid.UUID, error) {
+	return verifyRepairToken(r.Context(), r.Header.Get("X-Repair-Token"))
 }
 
 func repairJobJSON(ctx context.Context, job repairJob) map[string]any {
@@ -164,8 +163,8 @@ func repairJobJSON(ctx context.Context, job repairJob) map[string]any {
 // HandleFixIssueCreateJob starts a repair workflow for the caller's own
 // device. Rate limiting is enforced by the middleware on this route.
 func HandleFixIssueCreateJob(w http.ResponseWriter, r *http.Request) {
-	deviceID, ok, err := fixIssueTokenFromRequest(r)
-	if err != nil || !ok {
+	deviceID, err := fixIssueTokenFromRequest(r)
+	if err != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -188,8 +187,8 @@ func HandleFixIssueCreateJob(w http.ResponseWriter, r *http.Request) {
 
 // HandleFixIssueGetJob returns repair progress for the caller's own device.
 func HandleFixIssueGetJob(w http.ResponseWriter, r *http.Request) {
-	deviceID, ok, err := fixIssueTokenFromRequest(r)
-	if err != nil || !ok {
+	deviceID, err := fixIssueTokenFromRequest(r)
+	if err != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}

@@ -50,9 +50,9 @@ func TestTryAutoEnrollConsumesTokenAndCreatesDeviceAtomically(t *testing.T) {
 	db.Pool = mock
 	defer func() { db.Pool = origPool }()
 
-	gotStudentID, ok := tryAutoEnroll(context.Background(), deviceID)
-	if !ok || gotStudentID != studentID {
-		t.Fatalf("tryAutoEnroll() = (%s, %t), want (%s, true)", gotStudentID, ok, studentID)
+	gotStudentID, err := tryAutoEnroll(context.Background(), deviceID)
+	if err != nil || gotStudentID != studentID {
+		t.Fatalf("tryAutoEnroll() = (%s, %v), want (%s, nil)", gotStudentID, err, studentID)
 	}
 	if queryCalls != 1 || execCalls != 0 {
 		t.Fatalf("expected one atomic query and no separate exec, got queries=%d execs=%d", queryCalls, execCalls)

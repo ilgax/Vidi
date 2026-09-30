@@ -33,6 +33,11 @@ func vidiRequestLogger(next http.Handler) http.Handler {
 }
 
 func sanitizeRequestPath(path string) string {
+	// The enrollment profile path segment is the enrollment token itself.
+	const profilePrefix = "/api/mdm/profile/"
+	if strings.HasPrefix(path, profilePrefix) {
+		return profilePrefix + "<redacted>"
+	}
 	const prefix = "/fix-issue/"
 	if !strings.HasPrefix(path, prefix) {
 		return path

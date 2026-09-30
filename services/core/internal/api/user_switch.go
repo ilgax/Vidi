@@ -2,10 +2,8 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -65,38 +63,27 @@ type userSwitchPersistenceResult struct {
 
 func decodeCheckinRequest(r *http.Request) (CheckinRequest, error) {
 	var req CheckinRequest
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&req); err != nil {
-		return req, err
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			return req, fmt.Errorf("multiple JSON values")
-		}
-		return req, err
-	}
-	return req, nil
+	err := decodeStrictJSON(r, &req)
+	return req, err
 }
 
 func validateUserSwitchRequest(req CheckinRequest, now time.Time) ([]userSwitchEvent, int64, error) {
 	if req.AndroidUserState != nil && !oneOf(*req.AndroidUserState, "foreground", "background", "unknown") {
-		return nil, 0, fmt.Errorf("invalid android_user_state")
+		return nil, 0, userSwitchInvalid("invalid android_user_state")
 	}
 
 	droppedCount := int64(0)
 	if req.UserSwitchDroppedCount != nil {
 		if *req.UserSwitchDroppedCount < 0 || *req.UserSwitchDroppedCount > maxUserSwitchDroppedCount {
-			return nil, 0, fmt.Errorf("invalid user_switch_dropped_count")
+			return nil, 0, userSwitchInvalid("invalid user_switch_dropped_count")
 		}
 		droppedCount = *req.UserSwitchDroppedCount
 	}
 	if len(req.UserSwitchEvents) > maxUserSwitchEvents {
-		return nil, 0, fmt.Errorf("too many user_switch_events")
+		return nil, 0, userSwitchInvalid("too many user_switch_events")
 	}
 	if droppedCount > 0 && len(req.UserSwitchEvents) == 0 {
-		return nil, 0, fmt.Errorf("user_switch_dropped_count requires user_switch_events")
+		return nil, 0, userSwitchInvalid("user_switch_dropped_count requires user_switch_events")
 	}
 
 	validated := make([]userSwitchEvent, 0, len(req.UserSwitchEvents))
@@ -106,48 +93,48 @@ func validateUserSwitchRequest(req CheckinRequest, now time.Time) ([]userSwitchE
 	for index, raw := range req.UserSwitchEvents {
 		id, err := uuid.Parse(raw.ClientEventID)
 		if err != nil || id == uuid.Nil {
-			return nil, 0, fmt.Errorf("invalid client_event_id at index %d", index)
+			return nil, 0, userSwitchInvalid("invalid client_event_id at index %d", index)
 		}
 		if _, ok := seen[id]; ok {
-			return nil, 0, fmt.Errorf("duplicate client_event_id at index %d", index)
+			return nil, 0, userSwitchInvalid("duplicate client_event_id at index %d", index)
 		}
 		seen[id] = struct{}{}
 		if raw.BackgroundAt.IsZero() {
-			return nil, 0, fmt.Errorf("missing background_at at index %d", index)
+			return nil, 0, userSwitchInvalid("missing background_at at index %d", index)
 		}
 		backgroundAt := raw.BackgroundAt.UTC().Truncate(time.Microsecond)
 		if backgroundAt.After(now.UTC().Add(maxUserSwitchFutureSkew)) {
-			return nil, 0, fmt.Errorf("background_at is in the future at index %d", index)
+			return nil, 0, userSwitchInvalid("background_at is in the future at index %d", index)
 		}
 		if !previousBackground.IsZero() && backgroundAt.Before(previousBackground) {
-			return nil, 0, fmt.Errorf("user_switch_events are out of order")
+			return nil, 0, userSwitchInvalid("user_switch_events are out of order")
 		}
 		if previousReturn == nil && index > 0 {
-			return nil, 0, fmt.Errorf("user_switch_events contain a later switch while an interval is open")
+			return nil, 0, userSwitchInvalid("user_switch_events contain a later switch while an interval is open")
 		}
 
 		var returnedAt *time.Time
 		if raw.ReturnedAt != nil {
 			value := raw.ReturnedAt.UTC().Truncate(time.Microsecond)
 			if value.Before(backgroundAt) {
-				return nil, 0, fmt.Errorf("returned_at precedes background_at at index %d", index)
+				return nil, 0, userSwitchInvalid("returned_at precedes background_at at index %d", index)
 			}
 			if value.After(now.UTC().Add(maxUserSwitchFutureSkew)) {
-				return nil, 0, fmt.Errorf("returned_at is in the future at index %d", index)
+				return nil, 0, userSwitchInvalid("returned_at is in the future at index %d", index)
 			}
 			if previousReturn != nil && backgroundAt.Before(*previousReturn) {
-				return nil, 0, fmt.Errorf("user_switch_events overlap")
+				return nil, 0, userSwitchInvalid("user_switch_events overlap")
 			}
 			returnedAt = &value
 		}
 		if raw.DurationMS != nil && raw.ReturnedAt == nil {
-			return nil, 0, fmt.Errorf("duration_ms requires returned_at at index %d", index)
+			return nil, 0, userSwitchInvalid("duration_ms requires returned_at at index %d", index)
 		}
 		if raw.DurationMS != nil && (*raw.DurationMS < 0 || *raw.DurationMS > maxUserSwitchDurationMS) {
-			return nil, 0, fmt.Errorf("invalid duration_ms at index %d", index)
+			return nil, 0, userSwitchInvalid("invalid duration_ms at index %d", index)
 		}
 		if !oneOf(raw.Source, "broadcast", "state_check") {
-			return nil, 0, fmt.Errorf("invalid source at index %d", index)
+			return nil, 0, userSwitchInvalid("invalid source at index %d", index)
 		}
 
 		validated = append(validated, userSwitchEvent{
@@ -167,20 +154,19 @@ func hasUserSwitchPayload(req CheckinRequest) bool {
 	return req.AndroidUserState != nil || req.UserSwitchEvents != nil || req.UserSwitchDroppedCount != nil
 }
 
+// userSwitchValidationError marks a client payload problem (HTTP 400), as
+// opposed to a persistence failure (HTTP 503).
+type userSwitchValidationError struct{ message string }
+
+func (e *userSwitchValidationError) Error() string { return e.message }
+
+func userSwitchInvalid(format string, args ...any) error {
+	return &userSwitchValidationError{fmt.Sprintf(format, args...)}
+}
+
 func isUserSwitchValidationError(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := err.Error()
-	for _, marker := range []string{
-		"invalid ", "too many", "duplicate", "conflicts", "requires ",
-		"precedes", "future", "out of order", "overlap", "later switch", "requires user_switch_events",
-	} {
-		if strings.Contains(message, marker) {
-			return true
-		}
-	}
-	return false
+	var invalid *userSwitchValidationError
+	return errors.As(err, &invalid)
 }
 
 func persistUserSwitchData(
@@ -247,7 +233,7 @@ func persistUserSwitchData(
 				return existingErr
 			}
 			if !isNew && (!existingBackground.UTC().Equal(event.backgroundAt) || existingSource != event.source) {
-				return fmt.Errorf("client_event_id %s conflicts with existing event", event.id)
+				return userSwitchInvalid("client_event_id %s conflicts with existing event", event.id)
 			}
 
 			if isNew {
@@ -270,10 +256,10 @@ func persistUserSwitchData(
 				newSwitch = true
 			} else {
 				if existingReturn != nil && event.returnedAt != nil && !existingReturn.UTC().Equal(*event.returnedAt) {
-					return fmt.Errorf("client_event_id %s conflicts with existing returned_at", event.id)
+					return userSwitchInvalid("client_event_id %s conflicts with existing returned_at", event.id)
 				}
 				if existingDuration != nil && event.durationMS != nil && *existingDuration != *event.durationMS {
-					return fmt.Errorf("client_event_id %s conflicts with existing duration_ms", event.id)
+					return userSwitchInvalid("client_event_id %s conflicts with existing duration_ms", event.id)
 				}
 				closesEvent := existingReturn == nil && event.returnedAt != nil
 				addsDuration := existingDuration == nil && event.durationMS != nil
@@ -439,13 +425,7 @@ func HandleTeacherGetUserSwitches(w http.ResponseWriter, r *http.Request) {
 		limit = parsed
 	}
 
-	owned, err := deviceOwned(r.Context(), dbForContext(r.Context()), deviceID, t)
-	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return
-	}
-	if !owned {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !requireOwnedDevice(w, r, deviceID, t) {
 		return
 	}
 

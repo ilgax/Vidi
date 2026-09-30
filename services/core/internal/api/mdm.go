@@ -160,36 +160,30 @@ func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	r.Body = io.NopCloser(bytes.NewReader(raw))
 
 	var event MdmEvent
-	if err := json.NewDecoder(r.Body).Decode(&event); err != nil {
+	if err := json.Unmarshal(raw, &event); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
 
 	ctx := r.Context()
 	udid := event.enrollmentID()
+	switch event.Topic {
+	case "mdm.Authenticate", "mdm.TokenUpdate", "mdm.Connect", "mdm.CheckOut":
+		if udid == "" {
+			http.Error(w, "missing device identifier", http.StatusBadRequest)
+			return
+		}
+	}
 	var processErr error
 
 	switch event.Topic {
 	case "mdm.Authenticate":
-		if udid == "" {
-			http.Error(w, "missing device identifier", http.StatusBadRequest)
-			return
-		}
 		processErr = handleAuthenticate(ctx, udid, event.CheckinEvent)
 	case "mdm.TokenUpdate":
-		if udid == "" {
-			http.Error(w, "missing device identifier", http.StatusBadRequest)
-			return
-		}
 		processErr = handleTokenUpdate(ctx, udid)
 	case "mdm.Connect":
-		if udid == "" {
-			http.Error(w, "missing device identifier", http.StatusBadRequest)
-			return
-		}
 		// Every valid Connect is first resolved to its Vidi iOS enrollment and
 		// recorded as a contact. This intentionally precedes command-result
 		// parsing so malformed, unknown, or failed command reports cannot erase
@@ -200,10 +194,6 @@ func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 			processErr = handleAcknowledge(ctx, raw, udid)
 		}
 	case "mdm.CheckOut":
-		if udid == "" {
-			http.Error(w, "missing device identifier", http.StatusBadRequest)
-			return
-		}
 		processErr = handleCheckOut(ctx, udid)
 	default:
 		slog.Debug("mdm webhook: unhandled topic", "topic", event.Topic)
