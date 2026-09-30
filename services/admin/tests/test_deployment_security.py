@@ -622,6 +622,8 @@ def test_proxy_routes_dev_portal_to_core():
     assert "proxy_pass http://core:8002" in block
     internal = proxy.split("location ^~ /api/auth/passkey/internal/ {", 1)[1].split("}", 1)[0]
     assert "return 404" in internal
+    # Both the panel and the MDM hostname forward /api to Admin.
+    assert proxy.count("location ^~ /api/auth/passkey/internal/ {\n        return 404;") == 2
     policy = proxy.split("location /api/teacher/dev-controls/ {", 1)[1].split("}", 1)[0]
     assert "proxy_pass http://core:8002" in policy
 
