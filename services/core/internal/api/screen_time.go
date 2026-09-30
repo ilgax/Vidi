@@ -429,9 +429,10 @@ func HandleTeacherGetScreenTime(w http.ResponseWriter, r *http.Request) {
 
 func readScreenTimeEntries(ctx context.Context, requestID uuid.UUID) ([]screenTimeEntryResponse, error) {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT package_name, app_label, foreground_ms, app_category
-		 FROM screen_time_entries WHERE request_id = $1
-		 ORDER BY foreground_ms DESC, package_name ASC`, requestID,
+		`SELECT e.package_name, e.app_label, e.foreground_ms, e.app_category
+		 FROM screen_time_entries e JOIN screen_time_requests q ON q.id = e.request_id
+		 WHERE e.request_id = $1 AND `+stealthVisible("q.device_id", "e.package_name")+`
+		 ORDER BY e.foreground_ms DESC, e.package_name ASC`, requestID,
 	)
 	if err != nil {
 		return nil, err
@@ -845,7 +846,8 @@ func readScreenTimeHistory(ctx context.Context, deviceID uuid.UUID, start, now t
     ) SELECT d.id, d.range_start, d.captured_at, d.completed_at, d.device_timezone, d.total_foreground_ms,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('package_name', e.package_name,
             'app_label', e.app_label, 'foreground_ms', e.foreground_ms, 'app_category', e.app_category)
-            ORDER BY e.foreground_ms DESC, e.package_name) FROM screen_time_entries e WHERE e.request_id = d.id), '[]'::jsonb)
+            ORDER BY e.foreground_ms DESC, e.package_name) FROM screen_time_entries e
+            WHERE e.request_id = d.id AND `+stealthVisible("$1", "e.package_name")+`), '[]'::jsonb)
         FROM daily d ORDER BY d.range_start`, deviceID, start, now)
 	if err != nil {
 		return nil, err

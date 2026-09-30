@@ -808,7 +808,12 @@ private fun HiddenAppsSection(
 ) {
     val palette = LocalVidiPalette.current
     var searchQuery by remember { mutableStateOf("") }
-    val apps = remember(allApps, searchQuery) { StealthAppPickerPolicy.filter(allApps, searchQuery) }
+    // Selected apps are listed first. The order is fixed when the list opens
+    // or the search changes, so rows don't jump while boxes are ticked.
+    val orderSnapshot = remember(allApps, searchQuery) { hiddenPackages }
+    val apps = remember(allApps, searchQuery, orderSnapshot) {
+        StealthAppPickerPolicy.selectedFirst(StealthAppPickerPolicy.filter(allApps, searchQuery), orderSnapshot)
+    }
     Column(Modifier.padding(start = 20.dp, end = 12.dp, bottom = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(DiagnosticText.hiddenAppsLabel, style = MaterialTheme.typography.labelLarge, color = palette.muted, modifier = Modifier.weight(1f))

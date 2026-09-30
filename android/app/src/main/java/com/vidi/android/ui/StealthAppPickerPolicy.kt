@@ -21,6 +21,18 @@ internal object StealthAppPickerPolicy {
         }
     }
 
+    /**
+     * Lists the selected apps first, keeping the existing order within the
+     * selected and unselected groups.
+     */
+    fun selectedFirst(
+        apps: List<StealthAppOption>,
+        selected: Set<String>,
+    ): List<StealthAppOption> {
+        val (chosen, rest) = apps.partition { it.packageName in selected }
+        return chosen + rest
+    }
+
     private fun normalize(value: String): String = value
         .filterNot(Char::isWhitespace)
         .lowercase(Locale.ROOT)
