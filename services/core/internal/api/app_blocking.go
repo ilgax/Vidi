@@ -651,7 +651,8 @@ func HandleTeacherListAppBlocking(w http.ResponseWriter, r *http.Request) {
 			JOIN screen_time_requests q ON q.id = e.request_id
 			JOIN devices d ON d.id = q.device_id
 			JOIN users u ON u.id = d.student_id
-			WHERE q.status = 'completed' AND d.platform = 'android' AND q.captured_at > now() - interval '30 days'`
+			WHERE q.status = 'completed' AND d.platform = 'android' AND q.captured_at > now() - interval '30 days'
+			  AND ` + stealthVisible("d.id", "e.package_name")
 		identifierColumn = "e.package_name"
 		labelOrder = "e.app_label"
 	}

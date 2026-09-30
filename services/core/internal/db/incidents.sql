@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS incident_acknowledgements (
  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  acknowledged_at timestamptz NOT NULL, PRIMARY KEY(incident_id,user_id)
 );
+-- A teacher can delete an acknowledged incident from their own list. It comes
+-- back if the problem happens again (occurrence_count moves past this value).
+ALTER TABLE incident_acknowledgements ADD COLUMN IF NOT EXISTS dismissed_occurrence_count integer;
 CREATE TABLE IF NOT EXISTS incident_mutes (
  student_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

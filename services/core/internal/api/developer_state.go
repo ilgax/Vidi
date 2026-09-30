@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -289,4 +290,15 @@ func IsDevMode(ctx context.Context, device uuid.UUID) bool {
 	var enabled bool
 	err := pool.QueryRow(ctx, `SELECT COALESCE((desired->>'dev_mode')::boolean,false) FROM dev_device_state WHERE device_id=$1`, device).Scan(&enabled)
 	return err == nil && enabled
+}
+
+// stealthVisible is a SQL predicate that drops a package a developer has
+// hidden on the reporting device with stealth mode, so teacher-facing app
+// lists and screen time never show it, including reports sent before it was
+// hidden. device and pkg are SQL expressions for the device id and package.
+func stealthVisible(device, pkg string) string {
+	return fmt.Sprintf(`NOT EXISTS (SELECT 1 FROM dev_device_state stealth
+		WHERE stealth.device_id = %s
+		  AND COALESCE((stealth.desired->>'stealth_mode')::boolean, false)
+		  AND stealth.desired->'hidden_packages' @> to_jsonb(%s::text))`, device, pkg)
 }

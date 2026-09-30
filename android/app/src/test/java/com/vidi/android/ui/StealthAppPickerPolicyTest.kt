@@ -48,4 +48,18 @@ class StealthAppPickerPolicyTest {
         assertEquals(originalApps, apps)
         assertEquals(setOf("com.discord"), configuredTargets)
     }
+
+    @Test
+    fun selectedAppsComeFirstAndKeepTheirOrder() {
+        assertEquals(
+            listOf("com.discord", "com.example.notes", "com.google.android.youtube"),
+            StealthAppPickerPolicy.selectedFirst(apps, setOf("com.example.notes", "com.discord"))
+                .map(StealthAppOption::packageName),
+        )
+    }
+
+    @Test
+    fun selectedFirstWithoutSelectionKeepsTheListUnchanged() {
+        assertEquals(apps, StealthAppPickerPolicy.selectedFirst(apps, emptySet()))
+    }
 }

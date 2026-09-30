@@ -360,7 +360,8 @@ func readOverviewScreenTimeObservations(
     ) SELECT d.device_id, d.range_start, d.captured_at, d.total_foreground_ms,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('package_name', e.package_name,
             'app_category', e.app_category, 'foreground_ms', e.foreground_ms)
-            ORDER BY e.foreground_ms DESC, e.package_name) FROM screen_time_entries e WHERE e.request_id = d.id), '[]'::jsonb)
+            ORDER BY e.foreground_ms DESC, e.package_name) FROM screen_time_entries e
+            WHERE e.request_id = d.id AND `+stealthVisible("d.device_id", "e.package_name")+`), '[]'::jsonb)
         FROM daily d ORDER BY d.device_id, d.range_start`, deviceIDs, start, now)
 	if err != nil {
 		return nil, err

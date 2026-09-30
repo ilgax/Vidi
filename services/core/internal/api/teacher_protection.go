@@ -228,7 +228,7 @@ func HandleTeacherAppsSummary(w http.ResponseWriter, r *http.Request) {
 	}
 	var count int
 	var at *time.Time
-	query := `SELECT count(DISTINCT e.package_name),max(q.completed_at) FROM screen_time_requests q LEFT JOIN screen_time_entries e ON e.request_id=q.id WHERE q.device_id=$1 AND q.status='completed' AND q.captured_at > now()-interval '30 days'`
+	query := `SELECT count(DISTINCT e.package_name),max(q.completed_at) FROM screen_time_requests q LEFT JOIN screen_time_entries e ON e.request_id=q.id AND ` + stealthVisible("q.device_id", "e.package_name") + ` WHERE q.device_id=$1 AND q.status='completed' AND q.captured_at > now()-interval '30 days'`
 	if platform == "ios" {
 		query = `SELECT (SELECT count(*) FROM mdm_installed_apps WHERE device_id=$1),(SELECT captured_at FROM mdm_installed_app_inventory WHERE device_id=$1)`
 	}

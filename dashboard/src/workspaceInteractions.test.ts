@@ -122,6 +122,22 @@ describe('alert triage', () => {
     await wrapper.get('.incident-open').trigger('click')
     expect(wrapper.emitted('open')).toHaveLength(1)
   })
+  it('offers delete only once an alert is acknowledged', async () => {
+    const menu = async (acknowledged: boolean) => {
+      const wrapper = keep(mount(IncidentRow, { attachTo: document.body, props: { incident: { ...incident, acknowledged } }, global: { plugins: [i18n()], stubs: rowStubs } }))
+      await wrapper.get('.overflow-control button').trigger('click'); await flushPromises()
+      const items = Array.from(document.querySelectorAll<HTMLButtonElement>('[role=menuitem]'))
+      return { wrapper, items }
+    }
+    const fresh = await menu(false)
+    expect(fresh.items.map(b => b.textContent)).not.toContain('Delete')
+    fresh.wrapper.unmount()
+    const seen = await menu(true)
+    expect(seen.items.map(b => b.textContent)).not.toContain('Acknowledge')
+    seen.items.find(b => b.textContent === 'Delete')!.click(); await flushPromises()
+    expect(seen.wrapper.emitted('delete')).toHaveLength(1)
+    expect(seen.wrapper.emitted('open')).toBeUndefined()
+  })
   it('opens the shared drawer directly from Overview attention without navigation', async () => {
     const wrapper = keep(mount(IncidentSummary, { attachTo: document.body, global: { plugins: [i18n()], stubs: { ...rowStubs, VpnRecoveryPanel: true } } }))
     await flushPromises(); await wrapper.get('.attention-item').trigger('click'); await flushPromises()

@@ -9,7 +9,7 @@
     <div class="incident-actions">
       <VpnRecoveryPanel v-if="!system && canRecover(incident)" :device-id="incident.device_id!" compact prominent />
       <DnsRetryPanel v-if="!system && canRetryDns(incident)" :device-id="incident.device_id!" :degraded="true" compact prominent />
-      <OverflowMenu :label="$t('refinement.actions_for', { name: title(incident.type) })" :items="[{ id: 'details', label: $t('incidents.details') }, ...(!incident.acknowledged ? [{ id: 'acknowledge', label: $t('incidents.acknowledge'), disabled: busy }] : [])]" @select="action => action === 'acknowledge' ? $emit('acknowledge') : $emit('open')" />
+      <OverflowMenu :label="$t('refinement.actions_for', { name: title(incident.type) })" :items="[{ id: 'details', label: $t('incidents.details') }, ...(!incident.acknowledged ? [{ id: 'acknowledge', label: $t('incidents.acknowledge'), disabled: busy }] : [{ id: 'delete', label: $t('incidents.delete'), destructive: true, disabled: busy }])]" @select="action => action === 'acknowledge' ? $emit('acknowledge') : action === 'delete' ? $emit('delete') : $emit('open')" />
     </div>
   </article>
 </template>
@@ -22,6 +22,6 @@ import OverflowMenu from './OverflowMenu.vue'
 import VpnRecoveryPanel from './VpnRecoveryPanel.vue'
 import DnsRetryPanel from './DnsRetryPanel.vue'
 const props = defineProps<{ incident: Incident; system?: boolean; busy?: boolean }>()
-defineEmits<{ open: []; acknowledge: [] }>()
+defineEmits<{ open: []; acknowledge: []; delete: [] }>()
 const { title, age } = useIncidentPresentation(computed(() => !!props.system))
 </script>

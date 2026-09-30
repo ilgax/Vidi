@@ -136,7 +136,7 @@ func HandleIncidentList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	args := []any{user.ID}
-	where := incidentScope(dev)
+	where := incidentScope(dev) + ` AND ` + notDismissed
 	add := func(clause string, value any) {
 		args = append(args, value)
 		where += " AND " + fmt.Sprintf(clause, len(args))
@@ -394,6 +394,44 @@ func HandleIncidentAcknowledge(w http.ResponseWriter, r *http.Request) {
 	}
 	broadcastIncident(r.Context(), id)
 	writeJSON(w, 200, map[string]bool{"acknowledged": true})
+}
+
+// notDismissed hides incidents the current user deleted from their list until
+// the problem happens again.
+const notDismissed = `NOT EXISTS(SELECT 1 FROM incident_acknowledgements k WHERE k.incident_id=i.id AND k.user_id=$1 AND k.dismissed_occurrence_count>=i.occurrence_count)`
+
+// HandleIncidentDelete removes an acknowledged incident from the current
+// user's list. The incident itself stays, so other teachers still see it, and
+// it returns to the list if the problem happens again.
+func HandleIncidentDelete(w http.ResponseWriter, r *http.Request) {
+	dev, ok := incidentAPIMode(w, r)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid id", 400)
+		return
+	}
+	user := teacherFromCtx(r.Context())
+	scope := incidentScope(dev)
+	db := dbForContext(r.Context())
+	tag, err := db.Exec(r.Context(), `UPDATE incident_acknowledgements k SET dismissed_occurrence_count=i.occurrence_count FROM incidents i WHERE k.incident_id=i.id AND k.user_id=$1 AND i.id=$2 AND `+scope, user.ID, id)
+	if err != nil {
+		http.Error(w, "incident unavailable", 500)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		var exists bool
+		if db.QueryRow(r.Context(), `SELECT true FROM incidents i WHERE i.id=$2 AND `+scope, user.ID, id).Scan(&exists) != nil {
+			http.Error(w, "incident not found", 404)
+			return
+		}
+		http.Error(w, "acknowledge the incident first", http.StatusConflict)
+		return
+	}
+	broadcastIncident(r.Context(), id)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func HandleIncidentCounts(w http.ResponseWriter, r *http.Request) {

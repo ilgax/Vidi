@@ -167,10 +167,7 @@
                 <td class="break-words px-6 py-3 text-slate-800 dark:text-slate-200"><span class="domain-identity"><DomainIcon :domain="log.domain" /><span>{{ log.domain }}</span></span></td>
                 <td class="whitespace-nowrap px-6 py-3 text-slate-600 dark:text-slate-300">{{ studentNameForDevice(log.device_id) }}</td>
                 <td class="whitespace-nowrap px-6 py-3 text-right">
-                  <div v-if="log.blocked" class="flex items-center justify-end gap-2">
-                    <span v-if="log.block_categories?.length" class="text-sm text-slate-500 dark:text-slate-400" :title="log.block_categories.map(category => $t(`blocks.categories.names.${category}`)).join(', ')">{{ $t(`blocks.categories.names.${log.block_categories[0]}`) }}</span>
-                    <span class="badge-red">{{ $t('home.live.blocked') }}</span>
-                  </div>
+                  <span v-if="log.blocked" class="inline-flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400" :title="log.block_categories?.map(category => $t(`blocks.categories.names.${category}`)).join(', ')"><span class="h-1.5 w-1.5 rounded-full bg-red-500"></span><span class="text-red-600 dark:text-red-400">{{ $t('home.live.blocked') }}</span><template v-if="log.block_categories?.length"><span aria-hidden="true">·</span>{{ $t(`blocks.categories.names.${log.block_categories[0]}`) }}</template></span>
                   <span v-else class="inline-flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400"><span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>{{ $t('home.live.allowed') }}</span>
                 </td>
               </tr>
@@ -256,7 +253,7 @@ const isDev = computed(() => authStore.effectiveRole === 'dev')
 const greeting = computed(() => {
   const hour = new Date().getHours()
   const part = hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'
-  const name = authStore.user?.name?.trim()
+  const name = (authStore.impersonateUser ?? authStore.user)?.name?.trim()
   return name ? t(`console.greeting_${part}_named`, {name}) : t(`console.greeting_${part}`)
 })
 
