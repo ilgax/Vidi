@@ -345,6 +345,8 @@ jobs:
         with:
           go-version-file: services/core/go.mod
           cache-dependency-path: services/core/go.sum
+          # The Actions cache only works on GitHub-hosted runners.
+          cache: ${{ vars.CI_RUNNER_MODE == 'github' }}
       - name: Test Core
         run: go test ./...
       - name: Verify encrypted NanoMDM Relay storage
@@ -411,6 +413,8 @@ jobs:
         with:
           go-version-file: services/dns/go.mod
           cache-dependency-path: services/dns/go.sum
+          # The Actions cache only works on GitHub-hosted runners.
+          cache: ${{ vars.CI_RUNNER_MODE == 'github' }}
       - name: Test DNS
         run: go test ./...
       - name: Test DNS credential lifecycle against PostgreSQL
@@ -437,6 +441,8 @@ jobs:
         with:
           go-version-file: services/core/go.mod
           cache-dependency-path: services/core/go.sum
+          # The Actions cache only works on GitHub-hosted runners.
+          cache: ${{ vars.CI_RUNNER_MODE == 'github' }}
       - name: Lint Core
         uses: golangci/golangci-lint-action@v9
         with:
@@ -456,6 +462,8 @@ jobs:
         with:
           go-version-file: services/dns/go.mod
           cache-dependency-path: services/dns/go.sum
+          # The Actions cache only works on GitHub-hosted runners.
+          cache: ${{ vars.CI_RUNNER_MODE == 'github' }}
       - name: Lint DNS
         uses: golangci/golangci-lint-action@v9
         with:
@@ -500,6 +508,8 @@ jobs:
         with:
           go-version-file: services/core/go.mod
           cache-dependency-path: services/core/go.sum
+          # The Actions cache only works on GitHub-hosted runners.
+          cache: ${{ vars.CI_RUNNER_MODE == 'github' }}
       - name: Build cross-service transfer acceptance probe
         run: go -C ../core test -c -race -tags=integration -o "$RUNNER_TEMP/student-transfer-core-probe" ./internal/api
       - name: Test, lint, and typecheck Admin
@@ -570,6 +580,8 @@ jobs:
         with:
           go-version-file: services/core/go.mod
           cache-dependency-path: services/core/go.sum
+          # The Actions cache only works on GitHub-hosted runners.
+          cache: ${{ vars.CI_RUNNER_MODE == 'github' }}
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -593,7 +605,7 @@ jobs:
         with:
           java-version: '17'
           distribution: zulu
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
           # The legacy tools package is no longer available from the SDK repository.
           packages: platform-tools
@@ -666,6 +678,8 @@ jobs:
         with:
           go-version-file: services/core/go.mod
           cache-dependency-path: services/core/go.sum
+          # The Actions cache only works on GitHub-hosted runners.
+          cache: ${{ vars.CI_RUNNER_MODE == 'github' }}
       - name: Install isolated encryption test tools
         env:
           GOBIN: ${{ runner.temp }}/vidi-age/bin
