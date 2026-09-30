@@ -6,34 +6,35 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -43,6 +44,12 @@ import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.api.DevAuthTransaction
 import com.vidi.android.data.api.DevState
 import com.vidi.android.data.api.DevSettings
+import com.vidi.android.ui.theme.LocalVidiPalette
+import com.vidi.android.ui.theme.Reveal
+import com.vidi.android.ui.theme.StatusDot
+import com.vidi.android.ui.theme.VidiCard
+import com.vidi.android.ui.theme.VidiMark
+import com.vidi.android.ui.theme.VidiTheme
 import com.vidi.android.worker.DevSettingsRepository
 import com.vidi.android.worker.DevControlException
 import com.vidi.android.worker.devData
@@ -57,28 +64,23 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-// ── Colour palette ────────────────────────────────────────────────────────────
-private val BgDark      = Color(0xFF0A0E1A)
-private val BgCard      = Color(0xFF111827)
-private val AccentBlue  = Color(0xFF3B82F6)
-private val AccentGreen = Color(0xFF10B981)
-private val AccentRed   = Color(0xFFEF4444)
-private val TextPrim    = Color(0xFFE5E7EB)
-private val TextMuted   = Color(0xFF6B7280)
-private val TermGreen   = Color(0xFF00FF00)
-
+/** Developer-only copy; intentionally not localized. */
 private object DiagnosticText {
-    const val patternPrompt = "[VIDI]   Draw ring pattern (top = 0, clockwise)"
-    const val portalLabel = "// DEV PORTAL"
-    const val consoleTitle = "Vidi Developer Console"
-    const val devModeTitle = "Dev Mode"
-    const val devModeSubtitle = "Bypass Vidi VPN and suppress scoring alerts"
+    const val badge = "Developer"
+    const val accessTitle = "Developer access"
+    const val accessSubtitle = "Confirm it's you to open the developer console."
+    const val patternTitle = "Draw the ring pattern"
+    const val patternPrompt = "Start at the top and go clockwise."
+    const val consoleTitle = "Developer console"
+    const val consoleSubtitle = "This session ends after 5 minutes. Changes sync with Core."
+    const val devModeTitle = "Dev mode"
+    const val devModeSubtitle = "Bypass the Vidi VPN and suppress scoring alerts."
     const val bypassBlockingTitle = "Bypass blocking"
-    const val bypassBlockingSubtitle =
-        "Temporarily disables app and notification blocking on this device."
-    const val stealthModeTitle = "Stealth Mode"
-    const val stealthModeSubtitle = "Exclude selected apps from DNS monitoring and screen-time"
+    const val bypassBlockingSubtitle = "Temporarily turn off app and notification blocking on this device."
+    const val stealthModeTitle = "Stealth mode"
+    const val stealthModeSubtitle = "Leave selected apps out of DNS monitoring and screen time."
     const val hiddenAppsLabel = "Hidden apps"
+    const val searchApps = "Search apps or packages"
 }
 
 private fun ringPointOffsets(size: Size): List<Offset> {
@@ -128,6 +130,23 @@ private fun pointsCrossed(
     segmentProgressAtPoint(start, end, point, radius)?.let { index to it }
 }.sortedBy { it.second }.map { it.first }
 
+internal fun devErrorText(failure: Exception): String = when ((failure as? DevControlException)?.code) {
+    "passkey_cancelled" -> "Passkey request cancelled. Try again when ready."
+    "no_compatible_credential" -> "No compatible developer credential. Check the app association or use another security key."
+    "dev_access_blocked" -> "Developer access is blocked for this device."
+    "transaction_expired", "transaction_used" -> "Authentication expired or was used. Start again."
+    "unexpected_factor" -> "Authentication state changed. Start again."
+    "invalid_ring" -> "Incorrect ring pattern."
+    "invalid_passphrase" -> "Incorrect passphrase."
+    "factor_not_configured" -> "This authentication factor is not configured. Contact a developer."
+    "webauthn_validation_failed" -> "Passkey verification failed. Use an active developer account's credential."
+    "stale_revision" -> "A newer setting exists. Refresh and try again."
+    "portal_session_expired", "portal_session_required" -> "Portal authorization expired. Close and authenticate again."
+    "rp_app_association_unavailable" -> "Passkey app association is not configured. Contact a developer."
+    "authentication_rate_limited" -> "Too many attempts. Wait five minutes before trying again."
+    else -> "Developer service unavailable or device application failed. Retry when connected."
+}
+
 class DiagnosticActivity : ComponentActivity() {
 
     companion object {
@@ -144,7 +163,7 @@ class DiagnosticActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         setContent {
-            MaterialTheme {
+            VidiTheme {
                 AuthenticationScreen()
             }
         }
@@ -205,72 +224,29 @@ class DiagnosticActivity : ComponentActivity() {
             )
             return
         }
-        BlackTerminal {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-                Text("VIDI / DEVELOPER ACCESS", color = TermGreen, fontFamily = FontFamily.Monospace)
-                Spacer(Modifier.height(20.dp))
-                if (current != null && factor != null) {
-                    Text("Step ${current.current_factor_index + 1} of ${current.policy_snapshot.size}", color = TextMuted)
-                    Text(current.policy_snapshot.joinToString(" → "), color = TextPrim)
-                    Spacer(Modifier.height(16.dp))
-                    Text(if (factor.legacy) "${factor.id} · Legacy" else "Security Key or Passkey", color = TermGreen)
-                    if (factor.id == "passphrase") {
-                        OutlinedTextField(
-                            value = passphrase,
-                            onValueChange = { passphrase = it },
-                            label = { Text("Passphrase") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = TermGreen,
-                                unfocusedTextColor = TermGreen,
-                                disabledTextColor = TextMuted,
-                                cursorColor = TermGreen,
-                                focusedLabelColor = TermGreen,
-                                unfocusedLabelColor = TextMuted,
-                                focusedBorderColor = TermGreen,
-                                unfocusedBorderColor = TextMuted,
-                            ),
-                            singleLine = true,
-                            enabled = !busy,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    Button(enabled = !busy && (factor.id != "passphrase" || passphrase.isNotEmpty()), onClick = {
-                        val value = passphrase
-                        passphrase = ""
-                        scope.launch {
-                            busy = true; error = ""
-                            try { transaction = factor.satisfy(this@DiagnosticActivity, current, value)
-                            } catch (cancelled: CancellationException) { throw cancelled
-                            } catch (failure: Exception) { error = devErrorText(failure) }
-                            finally { busy = false }
-                        }
-                    }) { Text(if (factor.id == "passphrase") "Verify passphrase" else "Use security key or passkey") }
+        DevAccessContent(
+            steps = current?.policy_snapshot.orEmpty(),
+            stepIndex = current?.current_factor_index ?: 0,
+            factorId = factor?.id,
+            legacy = factor?.legacy == true,
+            passphrase = passphrase,
+            onPassphraseChange = { passphrase = it },
+            busy = busy,
+            error = error,
+            onContinue = {
+                val value = passphrase
+                passphrase = ""
+                if (current != null && factor != null) scope.launch {
+                    busy = true; error = ""
+                    try { transaction = factor.satisfy(this@DiagnosticActivity, current, value)
+                    } catch (cancelled: CancellationException) { throw cancelled
+                    } catch (failure: Exception) { error = devErrorText(failure) }
+                    finally { busy = false }
                 }
-                if (busy) Text("[AUTH]   Contacting developer service...", color = TextMuted, fontFamily = FontFamily.Monospace)
-                if (error.isNotBlank()) Text(error, color = AccentRed)
-                TextButton(enabled = !busy, onClick = { transaction = null; begin() }) { Text("Start new authentication") }
-                TextButton(onClick = { finish() }) { Text("Close") }
-            }
-        }
-    }
-
-    private fun devErrorText(failure: Exception): String = when ((failure as? DevControlException)?.code) {
-        "passkey_cancelled" -> "Passkey request cancelled. Try again when ready."
-        "no_compatible_credential" -> "No compatible developer credential. Check the app association or use another security key."
-        "dev_access_blocked" -> "Developer access is blocked for this device."
-        "transaction_expired", "transaction_used" -> "Authentication expired or was used. Start again."
-        "unexpected_factor" -> "Authentication state changed. Start again."
-        "invalid_ring" -> "Incorrect ring pattern."
-        "invalid_passphrase" -> "Incorrect passphrase."
-        "factor_not_configured" -> "This authentication factor is not configured. Contact a developer."
-        "webauthn_validation_failed" -> "Passkey verification failed. Use an active developer account's credential."
-        "stale_revision" -> "A newer setting exists. Refresh and try again."
-        "portal_session_expired", "portal_session_required" -> "Portal authorization expired. Close and authenticate again."
-        "rp_app_association_unavailable" -> "Passkey app association is not configured. Contact a developer."
-        "authentication_rate_limited" -> "Too many attempts. Wait five minutes before trying again."
-        else -> "Developer service unavailable or device application failed. Retry when connected."
+            },
+            onRestart = { transaction = null; begin() },
+            onClose = { finish() },
+        )
     }
 
     @Composable
@@ -296,7 +272,7 @@ class DiagnosticActivity : ComponentActivity() {
             if (attempts >= 3) {
                 onFailure()
             } else {
-                inputMessage = "[WARN]   ${3 - attempts} attempt(s) remaining"
+                inputMessage = "${3 - attempts} attempt(s) remaining"
             }
         }
 
@@ -307,7 +283,7 @@ class DiagnosticActivity : ComponentActivity() {
 
             if (isVerifying) return
             if (!DevPortalPatternPolicy.isValid(submittedPattern)) {
-                inputMessage = "[WARN]   Pattern needs at least ${DevPortalPatternPolicy.MIN_POINTS} points"
+                inputMessage = "Use at least ${DevPortalPatternPolicy.MIN_POINTS} points."
                 shake = true
                 return
             }
@@ -325,173 +301,62 @@ class DiagnosticActivity : ComponentActivity() {
             }
         }
 
-        BlackTerminal {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(
-                    "[AUTH]   Ring factor · Legacy",
-                    color = TermGreen,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 13.sp,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    DiagnosticText.patternPrompt,
-                    color = TermGreen.copy(alpha = 0.6f),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                )
-                Spacer(Modifier.height(16.dp))
+        RingPatternContent(
+            pattern = pattern,
+            ringPoints = ringPoints,
+            dragPosition = dragPosition,
+            shake = shake,
+            verifying = isVerifying,
+            message = inputMessage,
+            attemptsLeft = if (attempts > 0) 3 - attempts else null,
+            onClear = {
+                if (!isVerifying) {
+                    pattern = emptyList()
+                    dragPosition = null
+                    inputMessage = ""
+                }
+            },
+            onClose = { finish() },
+            modifier = Modifier
+                .onSizeChanged { size ->
+                    ringSize = Size(size.width.toFloat(), size.height.toFloat())
+                }
+                .pointerInput(isVerifying, ringSize) {
+                    var lastPointer: Offset? = null
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .onSizeChanged { size ->
-                            ringSize = Size(size.width.toFloat(), size.height.toFloat())
-                        }
-                        .pointerInput(isVerifying, ringSize) {
-                            var lastPointer: Offset? = null
-
-                            detectDragGestures(
-                                onDragStart = { position ->
-                                    if (!isVerifying) {
-                                        pattern = emptyList()
-                                        inputMessage = ""
-                                        lastPointer = position
-                                        pointsCrossed(
-                                            position,
-                                            position,
-                                            ringPoints,
-                                            hitRadius,
-                                        ).forEach { point ->
-                                            pattern = DevPortalPatternPolicy.appendPoint(pattern, point)
-                                        }
-                                        dragPosition = position
-                                    }
-                                },
-                                onDrag = { change, _ ->
-                                    if (!isVerifying) {
-                                        val previous = lastPointer ?: change.position
-                                        pointsCrossed(
-                                            previous,
-                                            change.position,
-                                            ringPoints,
-                                            hitRadius,
-                                        ).forEach { point ->
-                                            pattern = DevPortalPatternPolicy.appendPoint(pattern, point)
-                                        }
-                                        lastPointer = change.position
-                                        dragPosition = change.position
-                                    }
-                                },
-                                onDragEnd = {
-                                    lastPointer = null
-                                    if (!isVerifying) submitPattern()
-                                },
-                                onDragCancel = {
-                                    lastPointer = null
-                                    dragPosition = null
-                                },
-                            )
-                        },
-                ) {
-                    Canvas(Modifier.fillMaxSize()) {
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        val ringRadius = min(size.width, size.height) * 0.36f
-                        val lineColor = if (shake) AccentRed else TermGreen
-
-                        drawCircle(
-                            color = TermGreen.copy(alpha = 0.08f),
-                            center = center,
-                            radius = ringRadius,
-                            style = Stroke(width = 1.dp.toPx()),
-                        )
-
-                        pattern.zipWithNext().forEach { (from, to) ->
-                            val start = ringPoints.getOrNull(from)
-                            val end = ringPoints.getOrNull(to)
-                            if (start != null && end != null) {
-                                drawLine(
-                                    color = lineColor,
-                                    start = start,
-                                    end = end,
-                                    strokeWidth = 5.dp.toPx(),
-                                )
+                    detectDragGestures(
+                        onDragStart = { position ->
+                            if (!isVerifying) {
+                                pattern = emptyList()
+                                inputMessage = ""
+                                lastPointer = position
+                                pointsCrossed(position, position, ringPoints, hitRadius).forEach { point ->
+                                    pattern = DevPortalPatternPolicy.appendPoint(pattern, point)
+                                }
+                                dragPosition = position
                             }
-                        }
-
-                        val currentIndex = pattern.lastOrNull()
-                        val current = currentIndex?.let { ringPoints.getOrNull(it) }
-                        if (current != null && dragPosition != null) {
-                            drawLine(
-                                color = lineColor.copy(alpha = 0.6f),
-                                start = current,
-                                end = dragPosition!!,
-                                strokeWidth = 3.dp.toPx(),
-                            )
-                        }
-
-                        ringPoints.forEachIndexed { index, point ->
-                            val selected = index in pattern
-                            drawCircle(
-                                color = if (selected) lineColor else TermGreen.copy(alpha = 0.18f),
-                                center = point,
-                                radius = if (selected) 15.dp.toPx() else 11.dp.toPx(),
-                            )
-                            drawCircle(
-                                color = lineColor.copy(alpha = if (selected) 0.9f else 0.5f),
-                                center = point,
-                                radius = 20.dp.toPx(),
-                                style = Stroke(width = 1.dp.toPx()),
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    if (isVerifying) {
-                        "[AUTH]   Verifying pattern..."
-                    } else {
-                        "[PATH]   ${pattern.size} point(s)"
-                    },
-                    color = if (shake) AccentRed else TextMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                )
-                if (inputMessage.isNotEmpty()) {
-                    Text(
-                        inputMessage,
-                        color = AccentRed,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                    )
-                }
-                if (attempts > 0) {
-                    Text(
-                        "[WARN]   ${3 - attempts} attempt(s) remaining",
-                        color = AccentRed,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                    )
-                }
-                TextButton(
-                    onClick = {
-                        if (!isVerifying) {
-                            pattern = emptyList()
+                        },
+                        onDrag = { change, _ ->
+                            if (!isVerifying) {
+                                val previous = lastPointer ?: change.position
+                                pointsCrossed(previous, change.position, ringPoints, hitRadius).forEach { point ->
+                                    pattern = DevPortalPatternPolicy.appendPoint(pattern, point)
+                                }
+                                lastPointer = change.position
+                                dragPosition = change.position
+                            }
+                        },
+                        onDragEnd = {
+                            lastPointer = null
+                            if (!isVerifying) submitPattern()
+                        },
+                        onDragCancel = {
+                            lastPointer = null
                             dragPosition = null
-                            inputMessage = ""
-                        }
-                    },
-                ) {
-                    Text("CLEAR", color = TermGreen, fontFamily = FontFamily.Monospace)
-                }
-            }
-        }
+                        },
+                    )
+                },
+        )
     }
 
     // ── Dev Portal ─────────────────────────────────────────────────────────────
@@ -523,170 +388,22 @@ class DiagnosticActivity : ComponentActivity() {
                 } finally { busy = false }
             }
         }
-        Column(Modifier.fillMaxSize().background(BgDark).verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(DiagnosticText.portalLabel, color = AccentBlue, fontFamily = FontFamily.Monospace)
-            Text(DiagnosticText.consoleTitle, color = TextPrim, fontSize = 22.sp)
-            Text("Authorized for this portal session · 5 minutes", color = TextMuted)
-            Text("Changes require a connection and synchronize with Core.", color = TextMuted)
-            if (busy) Text("Synchronizing settings...", color = TextMuted)
-            if (error.isNotBlank()) Text(error, color = AccentRed)
-            val current = state
-            if (current != null) {
-                val settings = current.desired
-                Text("Revision ${current.revision} · ${current.status}", color = AccentGreen)
-                DevCard(DiagnosticText.devModeTitle, DiagnosticText.devModeSubtitle) {
-                    Switch(settings.dev_mode, { update(settings.copy(dev_mode = it)) }, enabled = !busy)
-                }
-                DevCard(DiagnosticText.bypassBlockingTitle, DiagnosticText.bypassBlockingSubtitle) {
-                    Switch(settings.bypass_blocking, { update(settings.copy(bypass_blocking = it)) }, enabled = !busy)
-                }
-                DevCard(DiagnosticText.stealthModeTitle, DiagnosticText.stealthModeSubtitle) {
-                    Switch(settings.stealth_mode, { update(settings.copy(stealth_mode = it)) }, enabled = !busy)
-                    Text(DiagnosticText.hiddenAppsLabel, color = TextMuted)
-                    HiddenAppsList(settings.hidden_packages.toSet()) { pkg, checked ->
-                        if (!busy) update(settings.copy(hidden_packages =
-                            (if (checked) settings.hidden_packages + pkg else settings.hidden_packages - pkg).distinct().sorted()))
-                    }
-                }
-                com.vidi.android.ui.screens.VpnDiagnostics()
-            }
-            TextButton(enabled = !busy, onClick = { refresh() }) { Text("Refresh state") }
-            TextButton(onClick = { finish() }) { Text("Close portal") }
-        }
-    }
-
-    // ── Shared composables ─────────────────────────────────────────────────────
-
-    @Composable
-    fun DevCard(title: String, subtitle: String?, content: @Composable ColumnScope.() -> Unit) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = BgCard)
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, color = TextPrim, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                if (subtitle != null) {
-                    Text(subtitle, color = TextMuted, fontSize = 12.sp)
-                }
-                Spacer(Modifier.height(8.dp))
-                content()
-            }
-        }
-    }
-
-    @Composable
-    fun InfoRow(label: String, value: String) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(label, color = TextMuted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-            Text(value, color = TextPrim, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-        }
-    }
-
-    @Composable
-    fun HiddenAppsList(
-        hiddenPackages: Set<String>,
-        onToggle: (packageName: String, checked: Boolean) -> Unit,
-    ) {
-        var searchQuery by remember { mutableStateOf("") }
-        val allApps = remember {
+        val installedApps = remember {
             packageManager.getInstalledApplications(0)
                 .filter { it.packageName.isNotBlank() && it.packageName != packageName }
-                .map { app ->
-                    StealthAppOption(
-                        packageName = app.packageName,
-                        displayName = appLabelFor(app.packageName),
-                    )
-                }
+                .map { app -> StealthAppOption(packageName = app.packageName, displayName = appLabelFor(app.packageName)) }
                 .sortedBy { it.displayName.lowercase() }
         }
-        val apps = remember(allApps, searchQuery) {
-            StealthAppPickerPolicy.filter(allApps, searchQuery)
-        }
-
-        BasicTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .background(Color(0xFF0D1526), RoundedCornerShape(6.dp))
-                .border(1.dp, TextMuted, RoundedCornerShape(6.dp))
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            singleLine = true,
-            textStyle = TextStyle(
-                color = TextPrim,
-                fontSize = 13.sp,
-                fontFamily = FontFamily.Monospace,
-            ),
-            cursorBrush = SolidColor(AccentBlue),
-            decorationBox = { innerTextField ->
-                Box {
-                    if (searchQuery.isEmpty()) {
-                        Text(
-                            "Search by app name or package",
-                            color = TextMuted,
-                            fontSize = 13.sp,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                    innerTextField()
-                }
-            },
+        DevPortalContent(
+            state = state,
+            busy = busy,
+            error = error,
+            installedApps = installedApps,
+            onUpdate = ::update,
+            onRefresh = ::refresh,
+            onClose = { finish() },
+            diagnostics = { com.vidi.android.ui.screens.VpnDiagnostics() },
         )
-
-        if (apps.isEmpty()) {
-            Text(
-                if (searchQuery.isBlank()) {
-                    "No installed apps found."
-                } else {
-                    "No installed apps match this search."
-                },
-                color = TextMuted,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier.padding(vertical = 16.dp),
-            )
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxWidth().height(280.dp)) {
-                items(apps, key = { it.packageName }) { app ->
-                    val hidden = app.packageName in hiddenPackages
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                app.displayName,
-                                color = TextPrim,
-                                fontSize = 13.sp,
-                                maxLines = 1
-                            )
-                            Text(
-                                app.packageName,
-                                color = TextMuted,
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                                maxLines = 1
-                            )
-                        }
-                        Checkbox(
-                            checked = hidden,
-                            onCheckedChange = { checked -> onToggle(app.packageName, checked) },
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = AccentGreen,
-                                uncheckedColor = TextMuted
-                            )
-                        )
-                    }
-                }
-            }
-        }
     }
 
     private fun appLabelFor(packageName: String): String = try {
@@ -703,12 +420,451 @@ class DiagnosticActivity : ComponentActivity() {
     } catch (_: Exception) {
         packageName
     }
+}
 
-    @Composable
-    fun BlackTerminal(content: @Composable () -> Unit) {
-        Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
-            Box(modifier = Modifier.fillMaxSize().padding(32.dp)) { content() }
+// ── Stateless developer UI ──────────────────────────────────────────────────
+
+/** Shared frame: brand mark, a "Developer" badge and a serif title. */
+@Composable
+internal fun DevScaffold(
+    title: String,
+    subtitle: String?,
+    scrollable: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val palette = LocalVidiPalette.current
+    Surface(Modifier.fillMaxSize(), color = palette.canvas) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(horizontal = 22.dp, vertical = 24.dp),
+        ) {
+            Reveal {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    VidiMark(size = 34.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Vidi", style = MaterialTheme.typography.headlineSmall)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        DiagnosticText.badge,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.accent,
+                        modifier = Modifier
+                            .background(palette.accentSoft, CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+            Reveal(60) {
+                Column {
+                    Text(title, style = MaterialTheme.typography.displaySmall)
+                    if (subtitle != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(subtitle, style = MaterialTheme.typography.bodyLarge, color = palette.muted)
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            content()
         }
     }
+}
 
+@Composable
+private fun DevErrorCard(message: String) {
+    val palette = LocalVidiPalette.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = palette.dangerSoft,
+    ) {
+        Text(
+            message,
+            color = palette.danger,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+        )
+    }
+}
+
+private fun factorLabel(id: String): String = when (id) {
+    "webauthn", "passkey" -> "Passkey"
+    "passphrase" -> "Passphrase"
+    "ring" -> "Ring pattern"
+    else -> id.replaceFirstChar { it.uppercase() }
+}
+
+@Composable
+internal fun DevAccessContent(
+    steps: List<String>,
+    stepIndex: Int,
+    factorId: String?,
+    legacy: Boolean,
+    passphrase: String,
+    onPassphraseChange: (String) -> Unit,
+    busy: Boolean,
+    error: String,
+    onContinue: () -> Unit,
+    onRestart: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val palette = LocalVidiPalette.current
+    DevScaffold(DiagnosticText.accessTitle, DiagnosticText.accessSubtitle) {
+        if (steps.isNotEmpty()) {
+            Reveal(120) {
+                VidiCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(20.dp).animateContentSize()) {
+                        Text(
+                            "Step ${stepIndex + 1} of ${steps.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.muted,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        steps.forEachIndexed { index, id ->
+                            val done = index < stepIndex
+                            val active = index == stepIndex
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(28.dp)
+                                        .background(
+                                            when {
+                                                done -> palette.successSoft
+                                                active -> palette.accent
+                                                else -> palette.surfaceSubtle
+                                            },
+                                            CircleShape,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        if (done) "✓" else "${index + 1}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = when {
+                                            done -> palette.success
+                                            active -> palette.onAccent
+                                            else -> palette.muted
+                                        },
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    factorLabel(id) + if (active && legacy) " · legacy" else "",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (active) palette.ink else palette.muted,
+                                )
+                            }
+                        }
+                        if (factorId == "passphrase") {
+                            Spacer(Modifier.height(12.dp))
+                            OutlinedTextField(
+                                value = passphrase,
+                                onValueChange = onPassphraseChange,
+                                label = { Text("Passphrase") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                singleLine = true,
+                                enabled = !busy,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (factorId != null) {
+                            Spacer(Modifier.height(16.dp))
+                            Button(
+                                enabled = !busy && (factorId != "passphrase" || passphrase.isNotEmpty()),
+                                onClick = onContinue,
+                                modifier = Modifier.fillMaxWidth().height(54.dp),
+                            ) {
+                                Text(
+                                    if (factorId == "passphrase") "Verify passphrase" else "Use security key or passkey",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (busy) {
+            Spacer(Modifier.height(18.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = palette.accent)
+                Spacer(Modifier.width(10.dp))
+                Text("Contacting the developer service…", style = MaterialTheme.typography.bodyMedium, color = palette.muted)
+            }
+        }
+        if (error.isNotBlank()) {
+            Spacer(Modifier.height(16.dp))
+            DevErrorCard(error)
+        }
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = !busy, onClick = onRestart) { Text("Start again") }
+            TextButton(onClick = onClose) { Text("Close") }
+        }
+    }
+}
+
+@Composable
+internal fun RingPatternContent(
+    pattern: List<Int>,
+    ringPoints: List<Offset>,
+    dragPosition: Offset?,
+    shake: Boolean,
+    verifying: Boolean,
+    message: String,
+    attemptsLeft: Int?,
+    onClear: () -> Unit,
+    onClose: () -> Unit,
+    /** Applied to the ring pad, which receives the drawing gestures. */
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalVidiPalette.current
+    val lineColor by animateColorAsState(if (shake) palette.danger else palette.accent, label = "ring-line")
+    val idle = palette.surfaceSubtle
+    val outline = palette.line
+    DevScaffold(DiagnosticText.patternTitle, DiagnosticText.patternPrompt) {
+        VidiCard(Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .then(modifier),
+            ) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val points = ringPoints.ifEmpty { ringPointOffsets(size) }
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    drawCircle(
+                        color = outline,
+                        center = center,
+                        radius = min(size.width, size.height) * 0.36f,
+                        style = Stroke(width = 1.5.dp.toPx()),
+                    )
+                    pattern.zipWithNext().forEach { (from, to) ->
+                        val start = points.getOrNull(from)
+                        val end = points.getOrNull(to)
+                        if (start != null && end != null) {
+                            drawLine(lineColor, start, end, strokeWidth = 5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        }
+                    }
+                    val last = pattern.lastOrNull()?.let { points.getOrNull(it) }
+                    if (last != null && dragPosition != null) {
+                        drawLine(lineColor.copy(alpha = 0.5f), last, dragPosition, strokeWidth = 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    }
+                    points.forEachIndexed { index, point ->
+                        val selected = index in pattern
+                        drawCircle(
+                            color = if (selected) lineColor.copy(alpha = 0.16f) else idle,
+                            center = point,
+                            radius = 22.dp.toPx(),
+                        )
+                        drawCircle(
+                            color = if (selected) lineColor else outline,
+                            center = point,
+                            radius = if (selected) 11.dp.toPx() else 8.dp.toPx(),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (verifying) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = palette.accent)
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(
+                if (verifying) "Checking pattern…" else "${pattern.size} point(s)",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (shake) palette.danger else palette.muted,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onClear, enabled = !verifying) { Text("Clear") }
+        }
+        if (message.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            DevErrorCard(message)
+        }
+        if (attemptsLeft != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "$attemptsLeft attempt(s) left",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.danger,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        TextButton(onClick = onClose) { Text("Close") }
+    }
+}
+
+@Composable
+internal fun DevPortalContent(
+    state: DevState?,
+    busy: Boolean,
+    error: String,
+    installedApps: List<StealthAppOption>,
+    onUpdate: (DevSettings) -> Unit,
+    onRefresh: () -> Unit,
+    onClose: () -> Unit,
+    diagnostics: @Composable () -> Unit,
+) {
+    val palette = LocalVidiPalette.current
+    DevScaffold(DiagnosticText.consoleTitle, DiagnosticText.consoleSubtitle) {
+        if (state != null) {
+            Reveal(100) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusDot(
+                        color = if (state.status == "applied") palette.success else palette.attention,
+                        pulse = busy,
+                        size = 10.dp,
+                    )
+                    Text(
+                        "Revision ${state.revision} · ${state.status}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.muted,
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        AnimatedVisibility(busy) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).height(4.dp).clip(CircleShape),
+                color = palette.accent,
+                trackColor = palette.surfaceSubtle,
+            )
+        }
+        if (error.isNotBlank()) {
+            DevErrorCard(error)
+            Spacer(Modifier.height(16.dp))
+        }
+        if (state != null) {
+            val settings = state.desired
+            Reveal(140) {
+                VidiCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(vertical = 6.dp).animateContentSize()) {
+                        DevSwitchRow(DiagnosticText.devModeTitle, DiagnosticText.devModeSubtitle, settings.dev_mode, !busy) {
+                            onUpdate(settings.copy(dev_mode = it))
+                        }
+                        HorizontalDivider(color = palette.line)
+                        DevSwitchRow(DiagnosticText.bypassBlockingTitle, DiagnosticText.bypassBlockingSubtitle, settings.bypass_blocking, !busy) {
+                            onUpdate(settings.copy(bypass_blocking = it))
+                        }
+                        HorizontalDivider(color = palette.line)
+                        DevSwitchRow(DiagnosticText.stealthModeTitle, DiagnosticText.stealthModeSubtitle, settings.stealth_mode, !busy) {
+                            onUpdate(settings.copy(stealth_mode = it))
+                        }
+                        HiddenAppsSection(installedApps, settings.hidden_packages.toSet(), busy) { pkg, checked ->
+                            if (!busy) onUpdate(settings.copy(hidden_packages =
+                                (if (checked) settings.hidden_packages + pkg else settings.hidden_packages - pkg).distinct().sorted()))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Reveal(200) {
+                VidiCard(Modifier.fillMaxWidth()) {
+                    Box(Modifier.padding(20.dp)) { diagnostics() }
+                }
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = !busy, onClick = onRefresh) { Text("Refresh") }
+            TextButton(onClick = onClose) { Text("Close console") }
+        }
+    }
+}
+
+@Composable
+private fun DevSwitchRow(title: String, subtitle: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    val palette = LocalVidiPalette.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.muted)
+        }
+        Spacer(Modifier.width(14.dp))
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    }
+}
+
+@Composable
+private fun HiddenAppsSection(
+    allApps: List<StealthAppOption>,
+    hiddenPackages: Set<String>,
+    busy: Boolean,
+    onToggle: (packageName: String, checked: Boolean) -> Unit,
+) {
+    val palette = LocalVidiPalette.current
+    var searchQuery by remember { mutableStateOf("") }
+    val apps = remember(allApps, searchQuery) { StealthAppPickerPolicy.filter(allApps, searchQuery) }
+    Column(Modifier.padding(start = 20.dp, end = 12.dp, bottom = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(DiagnosticText.hiddenAppsLabel, style = MaterialTheme.typography.labelLarge, color = palette.muted, modifier = Modifier.weight(1f))
+            Text(
+                "${hiddenPackages.size}",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.accent,
+                modifier = Modifier
+                    .padding(end = 8.dp)
+                    .background(palette.accentSoft, CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text(DiagnosticText.searchApps) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            singleLine = true,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+        )
+        if (apps.isEmpty()) {
+            Text(
+                if (searchQuery.isBlank()) "No installed apps found." else "No installed apps match this search.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.muted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+            )
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp).padding(top = 6.dp)) {
+                items(apps, key = { it.packageName }) { app ->
+                    val hidden = app.packageName in hiddenPackages
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(app.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                            Text(
+                                app.packageName,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                                color = palette.muted,
+                                maxLines = 1,
+                            )
+                        }
+                        Checkbox(
+                            checked = hidden,
+                            enabled = !busy,
+                            onCheckedChange = { checked -> onToggle(app.packageName, checked) },
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
