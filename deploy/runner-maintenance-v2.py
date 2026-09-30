@@ -100,6 +100,9 @@ def public_policy(config):
     fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
     try:
         with os.fdopen(fd, "w") as out:
+            # The service runs with UMask=0077, which would make the policy
+            # 0600 and unreadable by the unprivileged start hook.
+            os.fchmod(out.fileno(), 0o644)
             out.write(content)
             out.flush()
             os.fsync(out.fileno())

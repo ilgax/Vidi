@@ -110,6 +110,17 @@ class MaintenanceTests(unittest.TestCase):
         size = 50 * self.v2.GIB
         return size, min(size, size * percent // 100), free * self.v2.GIB, percent
 
+    def test_policy_refresh_stays_world_readable_under_service_umask(self):
+        policy = self.base / "runner-maintenance.policy"
+        old = os.umask(0o077)  # Matches UMask= in vidi-runner-maintenance.service.
+        try:
+            with patch.object(self.v2, "POLICY", policy):
+                self.v2.public_policy(self.config)
+        finally:
+            os.umask(old)
+        self.assertEqual(policy.stat().st_mode & 0o777, 0o644)
+        self.assertIn("VIDI_RUNNER_HOST_MODE=dedicated", policy.read_text())
+
     def test_dedicated_and_shared_percent_and_absolute_thresholds(self):
         for mode in ("dedicated", "shared"):
             config = self.defaults(mode)
