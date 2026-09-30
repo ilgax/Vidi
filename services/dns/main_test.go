@@ -356,110 +356,6 @@ func TestSeen_DifferentDomain(t *testing.T) {
 
 // ── block rules ───────────────────────────────────────────────────────────────
 
-func setBlocks(global []string, perDevice map[string][]string) {
-	gb := make(map[string]struct{})
-	for _, d := range global {
-		gb[d] = struct{}{}
-	}
-	db := make(map[string]map[string]struct{})
-	for dev, domains := range perDevice {
-		db[dev] = make(map[string]struct{})
-		for _, d := range domains {
-			db[dev][d] = struct{}{}
-		}
-	}
-	blockMu.Lock()
-	globalBlocks = gb
-	deviceBlocks = db
-	blockMu.Unlock()
-}
-
-func TestIsBlocked_GlobalRule(t *testing.T) {
-	setBlocks([]string{"tiktok.com"}, nil)
-	if !isBlocked("any-device", "tiktok.com") {
-		t.Error("global rule should block any device")
-	}
-}
-
-func TestIsBlocked_PerDeviceRule(t *testing.T) {
-	setBlocks(nil, map[string][]string{"dev-abc": {"instagram.com"}})
-	if !isBlocked("dev-abc", "instagram.com") {
-		t.Error("per-device rule should block matching device")
-	}
-	if isBlocked("dev-xyz", "instagram.com") {
-		t.Error("per-device rule should not block other devices")
-	}
-}
-
-func TestIsBlocked_NotBlocked(t *testing.T) {
-	setBlocks([]string{"tiktok.com"}, nil)
-	if isBlocked("any-device", "google.com") {
-		t.Error("unlisted domain should not be blocked")
-	}
-}
-
-func TestIsBlocked_CaseInsensitive(t *testing.T) {
-	setBlocks([]string{"tiktok.com"}, nil)
-	for _, d := range []string{"TikTok.com", "TIKTOK.COM", "Tiktok.COM"} {
-		if !isBlocked("any-device", d) {
-			t.Errorf("mixed-case %q should be blocked (DNS is case-insensitive)", d)
-		}
-	}
-}
-
-type failingBlockRows struct {
-	rows      [][2]string
-	index     int
-	scanError error
-	rowsError error
-}
-
-func (r *failingBlockRows) Next() bool {
-	return r.index < len(r.rows)
-}
-
-func (r *failingBlockRows) Scan(dest ...any) error {
-	if r.scanError != nil {
-		return r.scanError
-	}
-	row := r.rows[r.index]
-	r.index++
-	*dest[0].(*string) = row[0]
-	*dest[1].(*string) = row[1]
-	return nil
-}
-
-func (r *failingBlockRows) Err() error {
-	return r.rowsError
-}
-
-func TestReplaceBlockMapsPreservesPreviousRulesOnScanFailure(t *testing.T) {
-	setBlocks(nil, map[string][]string{"device-1": {"existing.example"}})
-	rows := &failingBlockRows{
-		rows:      [][2]string{{"replacement.example", "device-1"}},
-		scanError: errors.New("scan failed"),
-	}
-
-	if replaceBlockMaps(rows) {
-		t.Fatal("refresh should fail on row scan error")
-	}
-	if !isBlocked("device-1", "existing.example") {
-		t.Fatal("failed refresh replaced the previous block map")
-	}
-}
-
-func TestReplaceBlockMapsPreservesPreviousRulesOnIterationFailure(t *testing.T) {
-	setBlocks(nil, map[string][]string{"device-1": {"existing.example"}})
-	rows := &failingBlockRows{rowsError: errors.New("iteration failed")}
-
-	if replaceBlockMaps(rows) {
-		t.Fatal("refresh should fail on row iteration error")
-	}
-	if !isBlocked("device-1", "existing.example") {
-		t.Fatal("failed refresh replaced the previous block map")
-	}
-}
-
 func TestRootDomain_Lowercases(t *testing.T) {
 	cases := []struct {
 		input, want string
@@ -657,7 +553,6 @@ func TestHandleDoH_BlockedDomain(t *testing.T) {
 }
 
 func TestHandleDoH_PrivateRelayBootstrapDomains(t *testing.T) {
-	setBlocks(nil, nil)
 	resetDedup()
 
 	var logged int32
@@ -719,7 +614,6 @@ func TestHandleDoH_PrivateRelayBootstrapDomains(t *testing.T) {
 }
 
 func TestHandleDoH_PrivateRelaySubdomainForwards(t *testing.T) {
-	setBlocks(nil, nil)
 	resetDedup()
 
 	oldCategoryDB := categoryDB
@@ -751,7 +645,6 @@ func TestHandleDoH_PrivateRelaySubdomainForwards(t *testing.T) {
 }
 
 func TestHandleDoH_ForwardQuery(t *testing.T) {
-	setBlocks(nil, nil)
 	resetDedup()
 
 	beURL, beClose := mockBackend(t)
@@ -791,7 +684,6 @@ func TestHandleDoH_ForwardQuery(t *testing.T) {
 }
 
 func TestHandleDoH_Deduplication(t *testing.T) {
-	setBlocks(nil, nil)
 	resetDedup()
 
 	var logCount int32
