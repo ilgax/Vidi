@@ -99,14 +99,22 @@ relay_tls_switch "$install_dir" "$generation"
 # only Relay, then require the real dataplane readiness contract. Pruning keeps
 # the rollback generation until activation has actually succeeded.
 tag_file=".deploy/image-tag.env"
-if [[ ! -s "$tag_file" || ! -f deploy/relay.compose.yml ]]; then
+# Relay is a service of the base Compose project; releases before the merge ran
+# it from deploy/relay.compose.yml, which a rollback may have restored.
+relay_project=()
+if [[ -f docker-compose.yml ]] && grep -Eq '^  relay:[[:space:]]*$' docker-compose.yml; then
+  relay_project=(-f docker-compose.yml)
+elif [[ -f deploy/relay.compose.yml ]]; then
+  relay_project=(-f deploy/relay.compose.yml)
+fi
+if [[ ! -s "$tag_file" || ${#relay_project[@]} -eq 0 ]]; then
   relay_tls_prune "$install_dir"
-  echo "Relay TLS generation $generation activated; relay.compose.yml or active release tag is unavailable, so Relay was not restarted."
+  echo "Relay TLS generation $generation activated; the Relay Compose service or active release tag is unavailable, so Relay was not restarted."
   exit 0
 fi
 
 relay_compose() {
-  docker compose --env-file .env --env-file "$tag_file" -f deploy/relay.compose.yml "$@"
+  docker compose --env-file .env --env-file "$tag_file" "${relay_project[@]}" "$@"
 }
 
 if ! relay_compose ps --status running --services 2>/dev/null | grep -qx 'relay'; then

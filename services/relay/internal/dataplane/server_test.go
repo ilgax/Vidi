@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"relay/internal/activity"
 	"relay/internal/policycache"
 	"sync"
@@ -349,5 +350,26 @@ func TestDefaultConfigUsesCanonicalVidiRelayEndpoint(t *testing.T) {
 	const want = "https://relay.vidi.ilgax.dev/.well-known/masque/udp/{target_host}/{target_port}/"
 	if got := DefaultConfig().Endpoint; got != want {
 		t.Fatalf("DefaultConfig().Endpoint = %q, want %q", got, want)
+	}
+}
+
+func TestConnectUDPAcceptsTheDefaultPortInAuthority(t *testing.T) {
+	template := uritemplate.MustNew(DefaultConfig().Endpoint)
+	for _, authority := range []string{"relay.vidi.ilgax.dev", "relay.vidi.ilgax.dev:443"} {
+		target, err := url.ParseRequestURI("https://" + authority + "/.well-known/masque/udp/192.0.2.1/443/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		target.Host = templateAuthority(target.Host)
+		r := &http.Request{Method: http.MethodConnect, Proto: "connect-udp", Host: templateAuthority(authority), URL: target, Header: http.Header{}}
+		request, err := masque.ParseProxyRequest(r, template)
+		if err != nil || request.Target != "192.0.2.1:443" {
+			t.Fatalf("%s: %v %+v", authority, err, request)
+		}
+	}
+	for authority, want := range map[string]string{"relay.vidi.ilgax.dev:8443": "relay.vidi.ilgax.dev:8443", "[::1]:443": "[::1]:443"} {
+		if got := templateAuthority(authority); got != want {
+			t.Fatalf("%s: got %s", authority, got)
+		}
 	}
 }

@@ -51,28 +51,81 @@ compose() {
   docker compose -f docker-compose.yml "$@"
 }
 
-relay_compose() {
-  # Relay is a normal production service on the reviewed direct UDP/443 topology.
-  # Its Compose project is separate so the ordinary nginx HTTP stack never owns
-  # it. Compose resolves .env from the first -f file's directory, so the
-  # production /opt/vidi/.env must be passed explicitly (VIDI_IMAGE_TAG is
-  # already exported).
-  docker compose --env-file .env -f deploy/relay.compose.yml "$@"
+# Relay is a normal service of the base Compose project; it publishes UDP/443
+# directly on the dedicated listener address and never goes through nginx.
+# Releases before the merge ran it as its own Compose project from
+# deploy/relay.compose.yml, which rollback may restore. Drive whichever layout
+# the active files declare, and only ever remove the container, never the
+# issuing CA, keyring, TLS files or database state.
+relay_layout=base
+detect_relay_layout() {
+  if compose config --services 2>/dev/null | grep -qx relay; then
+    relay_layout=base
+  elif [[ -f deploy/relay.compose.yml ]] && grep -q 'container_name: relay' deploy/relay.compose.yml; then
+    relay_layout=legacy
+  else
+    # Pre-Relay releases never managed a dataplane.
+    relay_layout=none
+  fi
 }
-
-# Rollback across the pre-Relay boundary: a restored older release has no Relay
-# service. Detect whether the restored files manage Relay; only ever remove the
-# container, never the issuing CA, keyring, TLS files or database state.
-relay_managed=true
-relay_is_available() {
-  # A managed Relay service declares its fixed container name (also used by the
-  # certificate helper). Pre-Relay releases shipped an opt-in canary profile
-  # without it and never managed a dataplane.
-  [[ -f deploy/relay.compose.yml ]] || return 1
-  grep -q 'container_name: relay' deploy/relay.compose.yml
+relay_compose() {
+  case "$relay_layout" in
+    base) compose "$@" ;;
+    # Compose resolves .env from the first -f file's directory, so the
+    # production /opt/vidi/.env must be passed explicitly.
+    legacy) docker compose --env-file .env -f deploy/relay.compose.yml "$@" ;;
+    *) return 0 ;;
+  esac
 }
 remove_unmanaged_relay() {
   docker rm -f relay >/dev/null 2>&1 || true
+}
+# Both layouts use the fixed container name "relay" (also used by the
+# certificate helper). A container owned by the other layout's project would
+# block `up`, so remove it first; its replacement starts immediately after.
+adopt_relay_container() {
+  local expected owner
+  case "$relay_layout" in
+    base) expected=vidi ;;
+    legacy) expected=vidi-relay ;;
+    *) return 0 ;;
+  esac
+  owner=$(docker container inspect --format \
+    '{{ index .Config.Labels "com.docker.compose.project" }}' relay 2>/dev/null) || return 0
+  if [[ "$owner" != "$expected" ]]; then
+    remove_unmanaged_relay
+  fi
+}
+# Required Relay infrastructure is configuration, not a rollout gate. The base
+# Compose file keeps inert fallbacks so it always parses (development, CI and
+# backup tooling); production refuses them here, visibly, before anything is
+# pulled or stopped. The resolved configuration contains secrets: stream it to
+# the check, never write or log it.
+require_relay_configuration() {
+  compose config --format json | python3 -c '
+import json
+import sys
+
+relay = json.load(sys.stdin).get("services", {}).get("relay") or {}
+missing = []
+if not (relay.get("environment") or {}).get("DATABASE_URL"):
+    missing.append("RELAY_DATABASE_URL (dedicated least-privilege Relay database connection)")
+listeners = [
+    port.get("host_ip") or ""
+    for port in relay.get("ports") or []
+    if port.get("target") == 8443 and port.get("protocol") == "udp"
+]
+if not listeners or any(ip in ("", "127.0.0.1", "0.0.0.0", "::") for ip in listeners):
+    missing.append("RELAY_PUBLIC_IP (dedicated public UDP/443 listener address)")
+mounts = {volume.get("target"): volume.get("type") for volume in relay.get("volumes") or []}
+if mounts.get("/run/relay-tls") != "bind":
+    missing.append("RELAY_TLS_DIRECTORY (public relay certificate directory)")
+if mounts.get("/run/relay-auth") != "bind":
+    missing.append("RELAY_AUTH_DIRECTORY (public Relay CA trust directory containing ca.pem)")
+for name in missing:
+    print("Missing Relay configuration: " + name, file=sys.stderr)
+sys.exit(1 if missing else 0)
+'
 }
 
 # Foreground one-shot services need their exit status, not a transient Running
@@ -101,8 +154,9 @@ health_gate() {
   compose up -d --no-deps --remove-orphans --wait --wait-timeout 180 admin mdm core dns proxy || return $?
   # Relay always runs the real H3/QUIC dataplane; Core's global/device runtime
   # decides which devices it authorizes. Pre-Relay rollback targets skip it.
-  if [[ "$relay_managed" == true ]]; then
-    relay_compose up -d --force-recreate --remove-orphans --wait --wait-timeout 180 relay
+  if [[ "$relay_layout" != none ]]; then
+    adopt_relay_container
+    relay_compose up -d --no-deps --force-recreate --wait --wait-timeout 180 relay
   fi
 }
 
@@ -417,7 +471,7 @@ capture_failure_diagnostics() {
     echo "Recent logs for $service:" >&2
     compose logs --no-color --tail=150 "$service" >&2 || true
   done
-  if [[ -f deploy/relay.compose.yml ]]; then
+  if [[ "$relay_layout" != none ]]; then
     echo "Recent logs for relay:" >&2
     relay_compose logs --no-color --tail=150 relay >&2 || true
   fi
@@ -503,13 +557,12 @@ rollback() {
     # ERR traps do not re-enter while handling ERR. Check each rollback step
     # explicitly, including functions, so a second failure also stops writers.
     compose config --quiet || rollback_failed
-    if relay_is_available; then
-      relay_managed=true
+    detect_relay_layout
+    if [[ "$relay_layout" != none ]]; then
       relay_compose pull relay || rollback_failed
     else
       # The restored release predates managed Relay. Remove only the container
       # started by the failed newer release; issuer/keyring/TLS/DB state stays.
-      relay_managed=false
       remove_unmanaged_relay
     fi
     compose pull admin core dns mdm proxy backup || rollback_failed
@@ -534,9 +587,12 @@ export VIDI_IMAGE_TAG="${release#v}"
 command -v timeout >/dev/null
 command -v python3 >/dev/null
 compose config --quiet
-# Required Relay infrastructure is configuration, not a rollout gate: missing
-# RELAY_DATABASE_URL/RELAY_PUBLIC_IP/TLS/auth paths fail here, visibly.
-relay_compose config --quiet
+detect_relay_layout
+if [[ "$relay_layout" != base ]]; then
+  echo "docker-compose.yml does not declare the relay service" >&2
+  exit 65
+fi
+require_relay_configuration
 
 trap rollback ERR
 

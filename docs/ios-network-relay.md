@@ -262,16 +262,20 @@ listener address; do not treat ordinary Cloudflare HTTP proxying or a Vidi nginx
 location as the Relay transport. The Relay listener's server certificate must
 contain the `relay.vidi.ilgax.dev` SAN.
 
-`deploy/relay.compose.yml` is a normal production Compose project, started by
+Relay is the `relay` service of the base `docker-compose.yml`, started by
 `deploy/production/deploy.sh` on every release (config validation, pull, health
-gate and rollback included). It maps the selected public IP's UDP/443 directly to
-Relay UDP/8443 and exposes monitoring on loopback TCP/18090. There is no opt-in
+gate and rollback included) after the rest of the stack is healthy. It maps the
+selected public IP's UDP/443 directly to Relay UDP/8443, exposes monitoring on
+loopback TCP/18090 and joins only the `data` network. There is no opt-in
 Compose profile and no separate dataplane switch: the real H3/QUIC dataplane
 always starts. Its container hardening is unchanged (non-root
 65532, read-only root, capability drop, resource limits, health check).
 
-Required Relay infrastructure configuration (missing values fail deployment
-visibly; they are configuration, not rollout state):
+Required Relay infrastructure configuration. The base Compose file keeps inert
+fallbacks (empty DB URL, loopback listener, empty named volumes) so development,
+CI and backup tooling can parse it; `deploy.sh` refuses those fallbacks before
+pulling or stopping anything, naming each missing variable. They are
+configuration, not rollout state:
 
 - `RELAY_DATABASE_URL` — dedicated least-privilege Relay DB connection.
 - `RELAY_PUBLIC_IP` — dedicated public listener address.

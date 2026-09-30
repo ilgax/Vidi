@@ -59,6 +59,20 @@
     "greeting_morning_named": "Günaydın, {name}",
     "greeting_afternoon_named": "İyi günler, {name}",
     "greeting_evening_named": "İyi akşamlar, {name}",
+    "greeting_late_night": "Hâlâ ayakta mısınız?",
+    "greetings": {
+      "late_night": ["Hâlâ ayakta mısın, {name}?", "Gece mesaisi mi, {name}?", "Geç oldu, {name}"],
+      "morning": ["Günaydın, {name}", "İyi sabahlar, {name}"],
+      "afternoon": ["İyi günler, {name}", "Tünaydın, {name}"],
+      "evening": ["İyi akşamlar, {name}"],
+      "day_0": "İyi pazarlar, {name}",
+      "day_1": "İyi pazartesiler, {name}",
+      "day_2": "İyi salılar, {name}",
+      "day_3": "İyi çarşambalar, {name}",
+      "day_4": "İyi perşembeler, {name}",
+      "day_5": "İyi cumalar, {name}",
+      "day_6": "İyi cumartesiler, {name}"
+    },
     "status_calm": "Her şey yolunda.",
     "status_attention": "İlgilenmeniz gereken {count} konu var | İlgilenmeniz gereken {count} konu var"
   },
