@@ -3,12 +3,22 @@ package com.vidi.android.worker
 import android.content.Context
 import com.vidi.android.data.local.StoredLockState
 
-internal data class SecureLockMarker(val revision: Long, val active: Boolean)
+internal data class SecureLockMarker(
+    val revision: Long,
+    val active: Boolean,
+    val overrideRevision: Long? = null,
+    val enrollmentBinding: String? = null,
+) {
+    val overridden: Boolean get() = overrideRevision == revision &&
+        enrollmentBinding?.matches(Regex("[0-9a-f]{64}")) == true
+}
 
-/** Only revision and enforcement intent are accessible before credential unlock. */
+/** Only enforcement metadata and a hashed enrollment binding are accessible before credential unlock. */
 internal interface SecureLockMarkerPersistence {
     fun read(): SecureLockMarker?
     fun commit(state: StoredLockState)
+    fun overrideCurrent(revision: Long, binding: String): Boolean = false
+    fun invalidateOverride() {}
 
     /**
      * Terminal reset for authoritative server-side enrollment termination ONLY.
@@ -40,7 +50,9 @@ internal class SecureLockMarkerStore(context: Context) : SecureLockMarkerPersist
         .getSharedPreferences("secure_lock", Context.MODE_PRIVATE)
 
     override fun read(): SecureLockMarker? = if (preferences.contains("revision")) {
-        SecureLockMarker(preferences.getLong("revision", 0), preferences.getBoolean("active", false))
+        SecureLockMarker(preferences.getLong("revision", 0), preferences.getBoolean("active", false),
+            if (preferences.contains("override_revision")) preferences.getLong("override_revision", -1) else null,
+            preferences.getString("enrollment_binding", null))
     } else null
 
     override fun commit(state: StoredLockState) = synchronized(writes) {
@@ -51,8 +63,19 @@ internal class SecureLockMarkerStore(context: Context) : SecureLockMarkerPersist
         }
     }
 
+    override fun overrideCurrent(revision: Long, binding: String): Boolean = synchronized(writes) {
+        val marker = read() ?: return@synchronized false
+        if (marker.revision != revision || !marker.active) return@synchronized false
+        preferences.edit().putLong("override_revision", revision)
+            .putString("enrollment_binding", binding).commit()
+    }
+
+    override fun invalidateOverride() = synchronized(writes) {
+        check(preferences.edit().remove("override_revision").remove("enrollment_binding").commit())
+    }
+
     override fun clearForAuthoritativeUnenrollment() = synchronized(writes) {
-        check(preferences.edit().remove("revision").remove("active").commit()) {
+        check(preferences.edit().remove("revision").remove("active").remove("override_revision").remove("enrollment_binding").commit()) {
             "Secure Lock marker could not be cleared"
         }
     }

@@ -18,7 +18,7 @@ interface VidiApi {
     suspend fun enroll(@Body body: EnrollRequestBody): Response<DataResponse<DeviceRead>>
 
     @POST("/api/mdm/checkin")
-    suspend fun checkin(@Body body: CheckinRequestBody): Response<DataResponse<CheckinResponseData>>
+    suspend fun checkin(@Body body: CheckinRequestBody, @retrofit2.http.Header("X-Device-ID") deviceToken: String? = null): Response<DataResponse<CheckinResponseData>>
 
     @POST("/api/mdm/checkin/vpn-recovery")
     suspend fun reportVpnRecovery(@Body body: VpnRecoveryReport): Response<DataResponse<String>>

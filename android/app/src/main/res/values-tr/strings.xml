@@ -152,4 +152,9 @@
     <string name="checks_show_all">Tüm kontrolleri göster</string>
     <string name="checks_hide_ready">Hazır kontrolleri gizle</string>
     <string name="check_ready">Hazır</string>
+    <string name="security_key_override_title">Güvenlik anahtarı ile geçersiz kılma</string>
+    <string name="security_key_override_description">Mevcut cihaz kilidini geçersiz kılmak için kayıtlı Vidi güvenlik anahtarınızı bağlayın.</string>
+    <string name="security_key_override_use">Güvenlik anahtarını kullan</string>
+    <string name="security_key_override_cancel">İptal</string>
+    <string name="security_key_override_failed">Güvenlik anahtarı doğrulanamadı.</string>
 </resources>

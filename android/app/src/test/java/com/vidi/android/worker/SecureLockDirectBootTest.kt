@@ -3,6 +3,7 @@ package com.vidi.android.worker
 import com.vidi.android.data.local.StoredLockState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -13,6 +14,13 @@ class SecureLockDirectBootTest {
         assertEquals(StoredLockState(revision = 51, lockedUntil = "indefinite"), state)
         assertNull(state!!.message)
         assertNull(state.imageUrl)
+    }
+
+    @Test fun bootOverrideRequiresCompleteBindingAndMatchingRevision() {
+        assertNotNull(directBootSecureLockState(SecureLockMarker(51, true, 51)))
+        assertNotNull(directBootSecureLockState(SecureLockMarker(51, true, 51, "invalid")))
+        assertNotNull(directBootSecureLockState(SecureLockMarker(52, true, 51, "a".repeat(64))))
+        assertNull(directBootSecureLockState(SecureLockMarker(51, true, 51, "a".repeat(64))))
     }
 
     @Test fun inactiveOrMissingMarkerDoesNothing() {

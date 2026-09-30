@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
@@ -23,6 +24,8 @@ internal class SecureLockOverlay(
     private val context: Context,
     private val accessibility: () -> VidiAccessibilityService?,
     private val changed: () -> Unit,
+    private val artworkDown: () -> Unit = {},
+    private val artworkTap: () -> Unit = {},
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var root: View? = null
@@ -116,6 +119,12 @@ internal class SecureLockOverlay(
             contentDescription = context.getString(R.string.content_desc_lock_image)
             adjustViewBounds = true
             scaleType = ImageView.ScaleType.FIT_CENTER
+            isClickable = true
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) artworkDown()
+                false
+            }
+            setOnClickListener { artworkTap() }
         }
         val size = (250 * context.resources.displayMetrics.density).toInt()
         view.addView(image, LinearLayout.LayoutParams(size, size))

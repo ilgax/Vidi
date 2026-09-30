@@ -152,4 +152,9 @@
     <string name="checks_show_all">Show all checks</string>
     <string name="checks_hide_ready">Hide ready checks</string>
     <string name="check_ready">Ready</string>
+    <string name="security_key_override_title">Security key override</string>
+    <string name="security_key_override_description">Connect your registered Vidi security key to override the current device lock.</string>
+    <string name="security_key_override_use">Use security key</string>
+    <string name="security_key_override_cancel">Cancel</string>
+    <string name="security_key_override_failed">Security key couldn\'t be verified.</string>
 </resources>

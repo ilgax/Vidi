@@ -154,7 +154,7 @@ class AccessibilityContractTest(unittest.TestCase):
 
         marker = (MAIN / "java/com/vidi/android/worker/SecureLockMarker.kt").read_text()
         self.assertEqual(
-            {"revision", "active"}, set(re.findall(r'\.put\w+\("(\w+)"', marker))
+            {"revision", "active", "override_revision", "enrollment_binding"}, set(re.findall(r'\.put\w+\("(\w+)"', marker))
         )
 
     def test_legacy_timed_lock_rollout_requires_zero_row_production_preflight(self):
@@ -192,9 +192,9 @@ class AccessibilityContractTest(unittest.TestCase):
             (ROOT / "dashboard/src/secureLock.ts").read_text().split("export type")[0]
         )
         android_fields = set(re.findall(r"val (\w+):", android))
-        self.assertEqual(android_fields, set(re.findall(r'json:"(\w+)"', server)))
+        self.assertEqual(android_fields, set(re.findall(r'json:"(\w+)(?:,omitempty)?"', server)))
         self.assertEqual(
-            android_fields, set(re.findall(r"^  (\w+):", dashboard, re.MULTILINE))
+            android_fields, set(re.findall(r"^  (\w+)\??:", dashboard, re.MULTILINE))
         )
 
 

@@ -85,6 +85,7 @@ class HeartbeatWorker(
         MediaActivityUploadScheduler.enqueue(applicationContext, delayMs = 0L)
 
         return try {
+            val checkinIdentity = deviceStore.enrollmentIdentity()
             val pushToken = deviceStore.pushTokenFlow.first()
             val pendingAppBlockAttempts = deviceStore.pendingAppBlockAttempts()
             val body = CheckinRequestBody(
@@ -97,9 +98,10 @@ class HeartbeatWorker(
                 user_switch_events = userSwitchUpload.wireEvents,
                 user_switch_dropped_count = userSwitchUpload.droppedCount,
                 app_block_attempts = pendingAppBlockAttempts,
+                local_lock_overrides = deviceStore.pendingLocalOverrides(),
             )
             val checkinStartedAt = android.os.SystemClock.elapsedRealtime()
-            val response = ApiClient.api.checkin(body)
+            val response = ApiClient.api.checkin(body, deviceId)
             val outcome = checkinOutcomeFor(response.code(), response.isSuccessful)
             when (outcome) {
                 CheckinOutcome.SUCCESS -> {
@@ -111,6 +113,8 @@ class HeartbeatWorker(
                         // The next authenticated heartbeat retries the latest state.
                         Log.w("HeartbeatWorker", "Developer state reconciliation pending")
                     }
+                    if (deviceStore.deviceIdFlow.first() != deviceId ||
+                        (checkinIdentity != null && deviceStore.enrollmentIdentity() != checkinIdentity)) return Result.retry()
                     val data = response.body()?.data
                     val dnsStatus = data?.dns_status
                     if (dnsStatus != null) {
@@ -126,6 +130,13 @@ class HeartbeatWorker(
                         // Media Activity uploads without re-enrolling.
                         deviceStore.saveEnrollmentGeneration(generation)
                     }
+                    val synchronizedIdentity = deviceStore.enrollmentIdentity()
+                    if (synchronizedIdentity != null && (checkinIdentity == null || checkinIdentity == synchronizedIdentity)) {
+                        data?.local_lock_authorization?.let { authorization ->
+                            EnforcementRuntime.get(applicationContext).syncLocalAuthorization(synchronizedIdentity, authorization)
+                        }
+                    }
+                    data?.local_lock_override_ack?.let { deviceStore.acknowledgeLocalOverrides(it) }
                     data?.server_time?.let { raw ->
                         val serverTime = runCatching { java.time.Instant.parse(raw) }.getOrNull()
                         if (serverTime != null) {

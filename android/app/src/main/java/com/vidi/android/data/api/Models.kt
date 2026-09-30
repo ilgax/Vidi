@@ -24,6 +24,7 @@ data class CheckinRequestBody(
     val user_switch_events: List<UserSwitchEvent>? = null,
     val user_switch_dropped_count: Long? = null,
     val app_block_attempts: List<AppBlockAttempt> = emptyList(),
+    val local_lock_overrides: List<LocalLockOverrideEvent> = emptyList(),
 )
 
 @Serializable
@@ -90,6 +91,8 @@ data class CheckinResponseData(
     val dns_status: String = "unknown",
     val vpn_suspected: Boolean = false,
     val lock: DesiredLockState? = null,
+    val local_lock_authorization: LocalLockAuthorization? = null,
+    val local_lock_override_ack: List<String> = emptyList(),
     val screen_time_request: ScreenTimeRequest? = null,
     val vpn_recovery_request: VpnRecoveryRequest? = null,
     val dns_retry_request: DnsRetryRequest? = null,
