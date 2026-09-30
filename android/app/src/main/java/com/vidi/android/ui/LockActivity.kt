@@ -197,32 +197,39 @@ internal fun LockScreenContent(lockState: StoredLockState) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             VidiMark(size = 40.dp)
-            Spacer(modifier = Modifier.weight(0.6f))
+            Spacer(modifier = Modifier.height(24.dp))
 
+            // The image fills the space between the mark and the text, so
+            // the lock screen always fits without scrolling.
             val imageModifier = Modifier
-                .fillMaxWidth(0.62f)
-                .aspectRatio(0.683f)
+                .fillMaxHeight()
+                .aspectRatio(0.683f, matchHeightConstraintsFirst = true)
                 .shadow(20.dp, RoundedCornerShape(26.dp), clip = false)
                 .clip(RoundedCornerShape(26.dp))
-            if (!lockState.imageUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = lockState.imageUrl,
-                    contentDescription = stringResource(R.string.content_desc_lock_image),
-                    placeholder = painterResource(id = R.drawable.focus_image),
-                    error = painterResource(id = R.drawable.focus_image),
-                    modifier = imageModifier,
-                    contentScale = ContentScale.Crop,
-                )
-            } else {
-                Image(
-                    painter = painterResource(id = R.drawable.focus_image),
-                    contentDescription = stringResource(R.string.content_desc_focus),
-                    modifier = imageModifier,
-                    contentScale = ContentScale.Crop,
-                )
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!lockState.imageUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = lockState.imageUrl,
+                        contentDescription = stringResource(R.string.content_desc_lock_image),
+                        placeholder = painterResource(id = R.drawable.focus_image),
+                        error = painterResource(id = R.drawable.focus_image),
+                        modifier = imageModifier,
+                        contentScale = ContentScale.Crop,
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = R.drawable.focus_image),
+                        contentDescription = stringResource(R.string.content_desc_focus),
+                        modifier = imageModifier,
+                        contentScale = ContentScale.Crop,
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(28.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusDot(color = palette.accent, pulse = true, size = 10.dp)
                 Text(
@@ -249,7 +256,7 @@ internal fun LockScreenContent(lockState: StoredLockState) {
                 )
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.height(28.dp))
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
