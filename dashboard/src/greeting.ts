@@ -2,8 +2,6 @@
 // day and period so it does not change between visits, in the viewer's local time.
 export type GreetingPeriod = 'late_night' | 'morning' | 'afternoon' | 'evening'
 
-const VARIANTS: Record<GreetingPeriod, number> = { late_night: 3, morning: 3, afternoon: 3, evening: 3 }
-
 export function greetingPeriod(hour: number): GreetingPeriod {
   if (hour < 5) return 'late_night'
   if (hour < 12) return 'morning'
@@ -26,14 +24,17 @@ export interface GreetingMessage {
   params: Record<string, string>
 }
 
-export function greetingMessage(now: Date, name: string | null | undefined, seed = ''): GreetingMessage {
+// `variants` reports how many phrasings the current language has for a period;
+// languages may differ, so the count is read from the locale, not fixed here.
+export function greetingMessage(now: Date, name: string | null | undefined, seed: string, variants: (period: GreetingPeriod) => number): GreetingMessage {
   const period = greetingPeriod(now.getHours())
   const trimmed = name?.trim()
-  if (!trimmed) return { key: `console.greeting_${period}`, params: {} }
+  const count = Math.max(0, Math.floor(variants(period)))
+  if (!trimmed || count === 0) return { key: `console.greeting_${period}`, params: {} }
   const day = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`
   // Late at night the weekday wish reads oddly, so it is only offered by day.
-  const choices = VARIANTS[period] + (period === 'late_night' ? 0 : 1)
+  const choices = count + (period === 'late_night' ? 0 : 1)
   const pick = hash(`${seed}|${day}|${period}`) % choices
-  if (pick === VARIANTS[period]) return { key: `console.greetings.day_${now.getDay()}`, params: { name: trimmed } }
-  return { key: `console.greetings.${period}_${pick}`, params: { name: trimmed } }
+  if (pick === count) return { key: `console.greetings.day_${now.getDay()}`, params: { name: trimmed } }
+  return { key: `console.greetings.${period}.${pick}`, params: { name: trimmed } }
 }

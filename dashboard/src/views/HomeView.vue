@@ -249,14 +249,18 @@ const DNS_PAGE = 15
 const confirm = useConfirm()
 const wsStore = useWsStore()
 const authStore = useAuthStore()
-const {t, locale} = useI18n()
+const {t, tm, locale} = useI18n()
 const isDev = computed(() => authStore.effectiveRole === 'dev')
 // Re-evaluated every minute so an open tab moves from morning to evening.
 const greetingNow = ref(new Date())
 const greetingClock = setInterval(() => { greetingNow.value = new Date() }, 60_000)
 const greeting = computed(() => {
   const user = authStore.impersonateUser ?? authStore.user
-  const message = greetingMessage(greetingNow.value, user?.name, user?.id ?? '')
+  const phrasings = (period: string) => {
+    const list = tm(`console.greetings.${period}`)
+    return Array.isArray(list) ? list.length : 0
+  }
+  const message = greetingMessage(greetingNow.value, user?.name, user?.id ?? '', phrasings)
   return t(message.key, message.params)
 })
 
