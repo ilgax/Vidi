@@ -962,6 +962,59 @@ func TestLockDevice_OK_WithDuration(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), `"command_delivery":"pending_reconciliation"`)
 }
 
+func TestLockDevice_iOSDoesNotStoreLockImage(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	oldMDMURL := nanomdmApiUrl
+	nanomdmApiUrl = srv.URL
+	t.Cleanup(func() { nanomdmApiUrl = oldMDMURL })
+	var storedImage any = "unset"
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		QueryRowFunc: func(_ context.Context, sql string, args ...any) pgx.Row {
+			switch {
+			case strings.Contains(sql, "read_dispatch_lease_until"):
+				return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}
+			case strings.Contains(sql, "SELECT udid, platform, push_token"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*string) = "udid-image"
+					*dest[1].(*string) = "ios"
+					*dest[2].(**string) = nil
+					return nil
+				}}
+			case strings.Contains(sql, "SELECT EXISTS"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*bool) = false
+					return nil
+				}}
+			case strings.Contains(sql, "RETURNING lock_revision"):
+				storedImage = args[2]
+				return &MockRow{ScanFunc: lockRevisionScanFn(1)}
+			default:
+				return &MockRow{ScanFunc: deviceScanFn(devID, stuID)}
+			}
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"message":"Focus","image_url":"https://example.test/lock.png"}`)), "id", devID.String()),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherLockDevice(rec, req)
+	assert.Equal(t, http.StatusAccepted, rec.Code)
+	image, ok := storedImage.(*string)
+	assert.True(t, ok, "lock image argument not captured: %v", storedImage)
+	assert.Nil(t, image)
+}
+
 func TestLockDevice_AndroidWithoutPushToken(t *testing.T) {
 	testAndroidLockWithoutDelivery(t, true, true)
 }

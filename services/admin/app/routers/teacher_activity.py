@@ -166,10 +166,17 @@ async def network_summary(
         .mappings()
         .all()
     )
+    # PostgreSQL sum(bigint) is numeric; Decimal would serialize as a JSON string.
+    def integers(row, *names):
+        return {**row, **{name: int(row[name] or 0) for name in names}}
+
     return DataResponse(
         data={
-            "totals": dict(totals),
-            "destinations": [dict(r) for r in destinations],
-            "series": [dict(r) for r in series],
+            "totals": integers(totals, "uploaded", "downloaded"),
+            "destinations": [
+                integers(r, "uploaded", "downloaded", "connections", "blocked")
+                for r in destinations
+            ],
+            "series": [integers(r, "bytes") for r in series],
         }
     )

@@ -432,6 +432,11 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lockedUntil := deviceLockUntil(platform, body.DurationMins, time.Now())
+	if platform == "ios" {
+		// The MDM DeviceLock command carries a message only; never store an
+		// image an iPhone or iPad cannot show.
+		body.ImageURL = nil
+	}
 
 	var lockRevision int64
 	var lockSource uuid.UUID
