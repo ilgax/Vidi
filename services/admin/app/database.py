@@ -37,5 +37,17 @@ async_session_factory: async_sessionmaker[AsyncSession] = async_sessionmaker(
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
-    async with async_session_factory() as session:
-        yield session
+    """Yield a request session pinned to one connection.
+
+    Pinning lets session-level advisory locks (the teacher ownership gate)
+    outlive the handler's own commits, as Core's request gate does.
+    """
+    from app.core.ownership import release_teacher_ownership
+
+    async with engine.connect() as connection:
+        session = AsyncSession(bind=connection, expire_on_commit=False)
+        try:
+            yield session
+        finally:
+            await session.close()
+            await release_teacher_ownership(session, connection)

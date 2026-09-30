@@ -9,7 +9,6 @@ import (
 
 	"core/internal/db"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
@@ -422,18 +421,11 @@ func HandleTeacherListIOSApps(w http.ResponseWriter, r *http.Request) {
 
 // ownedIOSDevice resolves and authorizes an iOS device by path id.
 func ownedIOSDevice(w http.ResponseWriter, r *http.Request, t teacherCtx) (uuid.UUID, string, string, bool) {
-	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
 		return uuid.Nil, "", "", false
 	}
-	owned, err := deviceOwned(r.Context(), dbForContext(r.Context()), deviceID, t)
-	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return uuid.Nil, "", "", false
-	}
-	if !owned {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !requireOwnedDevice(w, r, deviceID, t) {
 		return uuid.Nil, "", "", false
 	}
 	var udid, platform string

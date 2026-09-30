@@ -108,7 +108,7 @@ func TestDNSRetryPostgresLifecycle(t *testing.T) {
 	if err != nil || pending == nil || pending.Status != "requested" || pending.CompletedAt != nil || pending.ReceivedAt != nil {
 		t.Fatalf("push marked success: %+v %v", pending, err)
 	}
-	if got := dnsRetryRequestStatus(*pending, time.Now().Add(11*time.Second)); got != "waiting_for_device" {
+	if got := deviceRequestStatus(*pending, time.Now().Add(11*time.Second)); got != "waiting_for_device" {
 		t.Fatalf("offline request must derive waiting_for_device, got %s", got)
 	}
 	// DNS retry is only offered while the server derives degraded DNS.

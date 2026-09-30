@@ -315,7 +315,7 @@ func TestLimitsRejectPrivateDestinationsAndBoundFlowState(t *testing.T) {
 	if len(s.devices) != 0 || s.Active() != 0 {
 		t.Fatal("state leaked")
 	}
-	for _, raw := range []string{"127.0.0.1", "::1", "10.0.0.1", "::ffff:192.168.1.1", "169.254.169.254", "fe80::1", "ff02::1", "224.0.0.1"} {
+	for _, raw := range []string{"127.0.0.1", "::1", "10.0.0.1", "::ffff:192.168.1.1", "169.254.169.254", "fe80::1", "ff02::1", "224.0.0.1", "100.100.100.200", "64:ff9b::a00:1"} {
 		ip, err := netip.ParseAddr(raw)
 		if err != nil {
 			t.Fatal(err)
@@ -323,6 +323,9 @@ func TestLimitsRejectPrivateDestinationsAndBoundFlowState(t *testing.T) {
 		if publicDestination(ip.Unmap()) {
 			t.Fatal("private destination accepted", raw)
 		}
+	}
+	if !publicDestination(netip.MustParseAddr("1.1.1.1")) {
+		t.Fatal("public destination rejected")
 	}
 }
 

@@ -487,3 +487,54 @@ async def test_ios_device_records_require_offboarding_even_when_removed(
     assert await session.get(User, student_id) is not None
     assert await session.get(Device, device_id) is not None
     invalidate.assert_not_awaited()
+
+
+async def test_failed_audit_keeps_caller_changes(lifecycle_db):
+    from app.core.audit import audit
+
+    session, _, _ = lifecycle_db
+    dev, teacher, _, _ = await seed(session, students=False)
+    teacher_id = teacher.id
+    await session.execute(
+        text(
+            "ALTER TABLE audit_events ADD CONSTRAINT fail_probe CHECK(action <> 'probe.fail')"
+        )
+    )
+    await session.commit()
+    teacher.surname = "Kept"
+    await audit(session, actor=dev, action="probe.fail")
+    await session.commit()
+    session.expire_all()
+    assert (await session.get(User, teacher_id)).surname == "Kept"
+    assert (
+        await session.execute(
+            text("SELECT count(*) FROM audit_events WHERE action='probe.fail'")
+        )
+    ).scalar_one() == 0
+
+
+async def test_teacher_ownership_gate_outlives_request_commits(lifecycle_db):
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.core.ownership import (
+        hold_teacher_ownership,
+        ownership_key,
+        release_teacher_ownership,
+    )
+
+    session, _, _ = lifecycle_db
+    engine, teacher_id = session.bind, uuid.uuid4()
+    probe = text("SELECT pg_try_advisory_lock(hashtextextended(:key, 0))")
+    unlock = text("SELECT pg_advisory_unlock(hashtextextended(:key, 0))")
+    key = {"key": ownership_key(teacher_id)}
+    async with engine.connect() as connection:
+        request = AsyncSession(bind=connection, expire_on_commit=False)
+        await hold_teacher_ownership(request, teacher_id)
+        await request.commit()
+        async with engine.connect() as transfer:
+            assert (await transfer.execute(probe, key)).scalar_one() is False
+        await request.close()
+        await release_teacher_ownership(request, connection)
+    async with engine.connect() as transfer:
+        assert (await transfer.execute(probe, key)).scalar_one() is True
+        await transfer.execute(unlock, key)

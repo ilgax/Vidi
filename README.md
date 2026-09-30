@@ -1,9 +1,10 @@
 # Vidi
 
-Self-hosted student device monitoring for tutoring and coaching. Manage Android
-devices, iPhones and iPads from one teacher dashboard.
+Student device monitoring for tutoring and coaching. Teachers manage Android
+devices, iPhones and iPads from one dashboard. Vidi runs as a single hosted
+service; it is not packaged for self-hosting.
 
-[Documentation](docs/README.md) · [Deployment](docs/production-deployment.md)
+[Documentation](docs/README.md)
 
 ## Features
 
@@ -43,10 +44,8 @@ local `day2.env`. Stop the stack with `.\scripts\dev.ps1 down`.
 
 ## Documentation
 
-- [Public checkout setup](docs/public-release.md)
-- [Android testing](docs/android-emulator.md) and [iOS management](docs/ios-client.md)
-- [Deployment](docs/production-deployment.md) and [backup recovery](docs/backup-recovery.md)
-- [All guides](docs/README.md) and [technical contracts](SPEC.md)
+See the [documentation index](docs/README.md) for feature guides, contracts and
+operating procedures.
 
 ## License
 

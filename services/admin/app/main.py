@@ -1,6 +1,7 @@
 import logging
 import os
 import time
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -83,16 +84,17 @@ class RequestIDMiddleware:
             await self._app(scope, receive, send)
             return
 
-        import uuid
-
         request_id = str(uuid.uuid4())
         scope["request_id"] = request_id
 
         async def send_with_id(message):
             if message["type"] == "http.response.start":
-                headers = dict(message.get("headers", []))
-                headers[b"x-request-id"] = request_id.encode()
-                message["headers"] = list(headers.items())
+                # Keep repeated headers (Set-Cookie, Vary); replace only ours.
+                message["headers"] = [
+                    (name, value)
+                    for name, value in message.get("headers", [])
+                    if name.lower() != b"x-request-id"
+                ] + [(b"x-request-id", request_id.encode())]
             await send(message)
 
         await self._app(scope, receive, send_with_id)

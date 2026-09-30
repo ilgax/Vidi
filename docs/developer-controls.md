@@ -164,22 +164,3 @@ restores its legacy authentication behavior**; a schema downgrade is not a safe
 authentication recovery mechanism. Use password recovery for the developer's web
 account, fix the RP association, or explicitly select configured legacy factors
 through the authenticated policy editor. Never auto-downgrade on passkey failure.
-
-## Validation
-
-The migration-chain test upgrades current-master schema, upgrades this feature,
-downgrades/reapplies it, and runs real Core handlers under JWT middleware. It
-covers chain snapshots, skipping/order, expiry/replay, device mismatch, roles,
-blocking/revocation, elevation scope/expiry, offline state, CAS races, receipts,
-package sets and audits. Real ES256/WebAuthn tests reuse the existing credential
-fixture for browser login, Android origins/UV/ownership/replay and elevation.
-Core and Android tests cover all 15 ordered policies, including passphrase in
-every position. Migration integration coverage verifies that blocking revokes
-capabilities and pending attempts without changing any settings or history, and
-that unblocking cannot revive them. Android tests also cover malformed progress, atomic setting
-application, stale/equal revisions, readback, failure and cancellation receipts.
-Dashboard tests/build include localization and receipt/elevation behavior.
-
-Physical YubiKey/NFC/USB, provider-specific passkey discovery and installation of
-the production-signed APK still require the deployment acceptance drill. Do not
-equate a debug APK build or simulated assertions with physical-device acceptance.

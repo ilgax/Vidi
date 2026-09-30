@@ -3,10 +3,13 @@ package intel
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"sync"
 	"time"
@@ -84,18 +87,23 @@ func Lookup(ctx context.Context, ip string) (*IPInfo, error) {
 		return entry.info, nil
 	}
 
-	url := fmt.Sprintf("%s/?q=%s", ipApiUrl, ip)
+	query := url.Values{"q": {ip}}
 	if ipApiKey != "" {
-		url += "&key=" + ipApiKey
+		query.Set("key", ipApiKey)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ipApiUrl+"/?"+query.Encode(), nil)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("ipapi.is request could not be built")
 	}
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
+		// *url.Error embeds the request URL, which carries the API key.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			return nil, fmt.Errorf("ipapi.is request failed: %w", urlErr.Err)
+		}
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -105,7 +113,7 @@ func Lookup(ctx context.Context, ip string) (*IPInfo, error) {
 	}
 
 	var data map[string]interface{}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&data); err != nil {
 		return nil, err
 	}
 

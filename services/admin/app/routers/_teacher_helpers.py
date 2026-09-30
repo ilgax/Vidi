@@ -69,3 +69,18 @@ async def _get_owned_schedule(
         )
     assert_student_owned_by_teacher(owner, teacher)
     return schedule
+
+
+async def _assert_filters_owned(
+    session: AsyncSession,
+    teacher: User,
+    device_id: uuid.UUID | None,
+    student_id: uuid.UUID | None,
+) -> None:
+    """Reject device/student query filters the teacher does not own (dev bypasses)."""
+    if teacher.role == "dev":
+        return
+    if device_id is not None:
+        await _get_owned_device(device_id, teacher, session)
+    if student_id is not None:
+        await _get_owned_student(student_id, teacher, session)

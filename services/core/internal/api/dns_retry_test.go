@@ -12,18 +12,18 @@ import (
 func TestDNSRetryRequestStateDerivation(t *testing.T) {
 	now := time.Now()
 	s := DNSRetryRequest{ID: uuid.New(), Status: "requested", RequestedAt: now, ExpiresAt: now.Add(dnsRetryTTL)}
-	if got := dnsRetryRequestStatus(s, now.Add(9*time.Second)); got != "requested" {
+	if got := deviceRequestStatus(s, now.Add(9*time.Second)); got != "requested" {
 		t.Fatalf("early state: %s", got)
 	}
-	if got := dnsRetryRequestStatus(s, now.Add(10*time.Second)); got != "waiting_for_device" {
+	if got := deviceRequestStatus(s, now.Add(10*time.Second)); got != "waiting_for_device" {
 		t.Fatalf("offline device must wait, got %s", got)
 	}
-	if got := dnsRetryRequestStatus(s, s.ExpiresAt); got != "expired" {
+	if got := deviceRequestStatus(s, s.ExpiresAt); got != "expired" {
 		t.Fatalf("expiry must be strict, got %s", got)
 	}
 	completed := now
 	s.Status, s.CompletedAt = "recovered", &completed
-	if got := dnsRetryRequestStatus(s, now); got != "recovered" {
+	if got := deviceRequestStatus(s, now); got != "recovered" {
 		t.Fatalf("completed result changed: %s", got)
 	}
 }

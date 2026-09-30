@@ -20,7 +20,7 @@ from app.models.media_activity import (
     MediaActivityInterval,
 )
 from app.models.user import User
-from app.routers._teacher_helpers import _get_owned_device, _get_owned_student
+from app.routers._teacher_helpers import _assert_filters_owned, _get_owned_device
 from app.schemas import DataResponse
 from app.schemas.media_activity import (
     MediaActivityPage,
@@ -111,11 +111,7 @@ async def list_media_activities(
     if range_start >= range_end:
         raise HTTPException(status_code=400, detail="Invalid media activity range")
 
-    if teacher.role != "dev":
-        if device_id is not None:
-            await _get_owned_device(device_id, teacher, session)
-        if student_id is not None:
-            await _get_owned_student(student_id, teacher, session)
+    await _assert_filters_owned(session, teacher, device_id, student_id)
 
     scope = ActivityScope(device_id, student_id, group_id)
     if group_id is not None:

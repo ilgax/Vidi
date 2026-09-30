@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -116,7 +117,8 @@ func HandleMediaActivityCheckin(w http.ResponseWriter, r *http.Request) {
 	}
 	var body mediaActivityCheckinRequest
 	if err := decodeSingleJSON(r, &body); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "request body too large") {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 		} else {
 			http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -339,7 +341,9 @@ func normalizedMediaText(value *string) (*string, bool) {
 	if trimmed == "" {
 		return nil, true
 	}
-	if utf8.RuneCountInString(trimmed) > mediaActivityMaxRunes {
+	// PostgreSQL text rejects NUL; accepting it would fail the whole batch on
+	// every retry instead of rejecting only this activity.
+	if utf8.RuneCountInString(trimmed) > mediaActivityMaxRunes || strings.ContainsRune(trimmed, 0) {
 		return nil, false
 	}
 	return &trimmed, true
@@ -363,7 +367,7 @@ func validMediaActivityEndReason(value string) bool {
 
 func appendRejectedMediaID(rejected *[]string, raw string) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || len(trimmed) > 128 || containsString(*rejected, trimmed) {
+	if trimmed == "" || len(trimmed) > 128 || slices.Contains(*rejected, trimmed) {
 		return
 	}
 	*rejected = append(*rejected, trimmed)

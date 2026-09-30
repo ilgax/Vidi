@@ -110,12 +110,15 @@ def test_resolved_configuration_rejects_override_and_timezone_disagreement():
     for service, key, value in [
         ("admin", "RP_NAME", "Override"),
         ("core", "SCHOOL_TIMEZONE", "UTC"),
-        ("core", "SCHOOL_TIMEZONE", ""),
     ]:
         invalid = copy.deepcopy(config)
         invalid["services"][service]["environment"][key] = value
         with pytest.raises(ValueError):
             preflight.validate_resolved(invalid, {"RP_NAME": "Vidi İlkokulu"})
+    # An unset Core timezone uses Core's Europe/Istanbul default.
+    unset = copy.deepcopy(config)
+    unset["services"]["core"]["environment"]["SCHOOL_TIMEZONE"] = ""
+    preflight.validate_resolved(unset, {"RP_NAME": "Vidi İlkokulu"})
     config["services"]["core"]["command"] = ["custom-worker"]
     with pytest.raises(ValueError, match="Custom"):
         preflight.validate_resolved(config, {"RP_NAME": "Vidi İlkokulu"})

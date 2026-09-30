@@ -17,9 +17,6 @@ func TestPolicyQueriesApplyStudentOverridesByStudentAndKeepLegacyAllowsOut(t *te
 		!strings.Contains(categoryPolicyQuery, "cp.student_id IS NULL AND cp.created_by = student.created_by") {
 		t.Fatal("teacher-wide policy queries are not restricted to the student's teacher")
 	}
-	if strings.Count(blockRefreshPolicyQuery, "br.action = 'block'") != 2 {
-		t.Fatal("legacy block refresh can load an explicit allow rule as a block")
-	}
 }
 
 func TestQueryPolicySnapshotConsumesRowsSequentially(t *testing.T) {

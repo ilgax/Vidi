@@ -13,10 +13,10 @@ import (
 func TestVPNRequestStateAndFreshConfirmation(t *testing.T) {
 	now := time.Now()
 	s := VPNRecoveryRequest{ID: uuid.New(), Status: "requested", RequestedAt: now, ExpiresAt: now.Add(vpnRequestTTL)}
-	if vpnRequestStatus(s, now.Add(10*time.Second)) != "waiting_for_device" {
+	if deviceRequestStatus(s, now.Add(10*time.Second)) != "waiting_for_device" {
 		t.Fatal("offline must wait")
 	}
-	if vpnRequestStatus(s, s.ExpiresAt) != "expired" {
+	if deviceRequestStatus(s, s.ExpiresAt) != "expired" {
 		t.Fatal("expiry must be strict")
 	}
 	for _, status := range []string{"received", "recovering", "succeeded", "already_running", "consent_required", "background_start_restricted", "monitoring_not_expected", "failed"} {

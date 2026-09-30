@@ -33,17 +33,10 @@ func vidiRequestLogger(next http.Handler) http.Handler {
 }
 
 func sanitizeRequestPath(path string) string {
-	const prefix = "/fix-issue/"
-	if !strings.HasPrefix(path, prefix) {
-		return path
+	// The enrollment profile path segment is the enrollment token itself.
+	const profilePrefix = "/api/mdm/profile/"
+	if strings.HasPrefix(path, profilePrefix) {
+		return profilePrefix + "<redacted>"
 	}
-
-	rest := strings.TrimPrefix(path, prefix)
-	if rest == "" || rest == "api" || strings.HasPrefix(rest, "api/") || rest == "static" || strings.HasPrefix(rest, "static/") {
-		return path
-	}
-	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
-		return prefix + "<redacted>" + rest[slash:]
-	}
-	return prefix + "<redacted>"
+	return path
 }
