@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -353,13 +352,10 @@ func appBlockTarget(r *http.Request, t teacherCtx) (*uuid.UUID, *uuid.UUID, erro
 	return &deviceStudent, &deviceID, nil
 }
 
+// appBlockPolicyLocation shares schoolLocation's default (Europe/Istanbul) so
+// app-blocking schedules and screen-time days use the same clock.
 func appBlockPolicyLocation() string {
-	if value := strings.TrimSpace(os.Getenv("SCHOOL_TIMEZONE")); value != "" {
-		if _, err := time.LoadLocation(value); err == nil {
-			return value
-		}
-	}
-	return "UTC"
+	return schoolLocation().String()
 }
 
 func appBlockPolicyForDevice(ctx context.Context, deviceID uuid.UUID) (*AppBlockPolicy, error) {
