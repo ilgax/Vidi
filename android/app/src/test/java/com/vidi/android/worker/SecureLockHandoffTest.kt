@@ -41,6 +41,26 @@ class SecureLockHandoffTest {
         override fun keyguardLocked() = locked
         override fun elapsedRealtime() = 0L
         override fun lockNow(): Boolean { calls += "lockNow"; return true }
+        override fun scheduleReconcile(delayMillis: Long) { calls += "schedule" }
+    }
+
+    @Test
+    fun restoredLockReportsSystemLockFromKeyguardWithoutPolling() {
+        for (keyguardLocked in listOf(true, false)) {
+            val platform = Platform().apply { locked = keyguardLocked }
+            val enforcer = SecureLockEnforcer(platform)
+            initializeSecureLockHandoff(
+                marker = SecureLockMarker(revision = 51, active = true),
+                enforcer = enforcer,
+                adoptRuntimeCallbacks = { enforcer.reconcile() },
+            )
+            assertFalse(platform.calls.contains("lockNow"))
+            assertFalse("hydrated intent must not poll every second", platform.calls.contains("schedule"))
+            assertEquals(keyguardLocked, enforcer.systemLockSucceeded)
+            platform.locked = true
+            enforcer.reconcile()
+            assertTrue(enforcer.systemLockSucceeded)
+        }
     }
 
     @Test

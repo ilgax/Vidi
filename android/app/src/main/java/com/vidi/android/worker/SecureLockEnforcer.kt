@@ -155,6 +155,9 @@ internal class SecureLockEnforcer(private val platform: SecureLockPlatform) {
         val now = platform.elapsedRealtime()
         val authenticationTransition = observedKeyguardLocked && !locked
         observedKeyguardLocked = locked
+        // A locked keyguard is evidence the system lock holds, including for
+        // intent restored by hydratePersisted, which never calls lockNow.
+        if (locked) systemLockSucceeded = true
         if (surface == SecureLockSurface.ATTACHING) {
             val since = attachingSince ?: now.also { attachingSince = it }
             if (now - since < 1_000 && ceremonyRevision == null) {
@@ -211,8 +214,11 @@ internal class SecureLockEnforcer(private val platform: SecureLockPlatform) {
             lastAttempt = now
             systemLockSucceeded = platform.lockNow()
         }
+        // Poll only while a retry can actually fire; hydrated intent has no
+        // failed attempt to retry and must not spin every second.
+        val retryPending = !systemLockSucceeded && lastAttempt != null && !locked
         val deadline = listOfNotNull(relockDeadline, gestureDeadline,
-            if ((!usable || !systemLockSucceeded) && platform.adminActive()) now + 1_000 else null).minOrNull()
+            if ((!usable || retryPending) && platform.adminActive()) now + 1_000 else null).minOrNull()
         deadline?.let { platform.scheduleReconcile((it - now).coerceAtLeast(1)) }
     }
 }
