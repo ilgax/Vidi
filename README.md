@@ -1,8 +1,7 @@
 # Vidi
 
 Student device monitoring for tutoring and coaching. Teachers manage Android
-devices, iPhones and iPads from one dashboard. Vidi runs as a single hosted
-service; it is not packaged for self-hosting.
+devices, iPhones and iPads from one dashboard.
 
 [Documentation](docs/README.md)
 
@@ -16,8 +15,6 @@ service; it is not packaged for self-hosting.
 
 Supports Android 13+ and iOS/iPadOS 16+. Protection is best-effort on personal
 devices. iOS app checks report installation only.
-
-Built with Vue, Go, FastAPI, Kotlin, NanoMDM and PostgreSQL/TimescaleDB.
 
 ## Development
 
