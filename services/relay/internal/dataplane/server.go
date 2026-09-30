@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -174,6 +175,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var udpRequest *masque.ProxyRequest
 	if r.Proto == "connect-udp" {
 		transport = "udp"
+		r.Host = templateAuthority(r.Host)
+		if r.URL != nil {
+			r.URL.Host = templateAuthority(r.URL.Host)
+		}
 		udpRequest, err = masque.ParseProxyRequest(r, s.template)
 		if err != nil {
 			w.WriteHeader(400)
@@ -297,6 +302,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.forwardTCP(ctx, w, remote, count)
+}
+
+// templateAuthority drops an explicit default HTTPS port from :authority.
+// masque-go compares the authority and URL to the template verbatim, so a
+// client sending "relay.vidi.ilgax.dev:443" would otherwise get a 400.
+func templateAuthority(authority string) string {
+	if host, port, err := net.SplitHostPort(authority); err == nil && port == "443" && !strings.Contains(host, ":") {
+		return host
+	}
+	return authority
 }
 
 // nonPublicPrefixes are globally-unicast ranges that still reach internal

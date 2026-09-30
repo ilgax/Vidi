@@ -116,6 +116,12 @@ HOOKS
 esac
 
 case "$*" in
+  'compose -f docker-compose.yml config --services')
+    printf 'postgres\nadmin\ncore\ndns\nmdm\nproxy\nrelay\n'
+    ;;
+  'compose -f docker-compose.yml config --format json')
+    printf '{"services":{"relay":{"environment":{"DATABASE_URL":"postgres://fixture"},"ports":[{"host_ip":"192.0.2.10","target":8443,"protocol":"udp"}],"volumes":[{"type":"bind","target":"/run/relay-tls"},{"type":"bind","target":"/run/relay-auth"}]}}}\n'
+    ;;
   *'backup backupctl create --report-json')
     current=$(cat .deploy/active-release)
     revision=$(cat "$REHEARSAL_DB_STATE")

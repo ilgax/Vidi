@@ -52,6 +52,13 @@ services:
     profiles:
       - day2-excluded
 
+  # Relay needs the public relay certificate, issuing CA trust and a dedicated
+  # DB role; the local Day 2 stack does not provision them.
+  relay:
+    image: vidi-day2-relay:local
+    profiles:
+      - day2-excluded
+
   dev-gateway:
     container_name: vidi-day2-gateway
     image: nginxinc/nginx-unprivileged:1.27.5-alpine
@@ -136,3 +143,7 @@ volumes:
     name: vidi-day2-relay-unconfigured-issuer
   relay_unconfigured_storage:
     name: vidi-day2-relay-unconfigured-storage
+  relay_unconfigured_tls:
+    name: vidi-day2-relay-unconfigured-tls
+  relay_unconfigured_auth:
+    name: vidi-day2-relay-unconfigured-auth

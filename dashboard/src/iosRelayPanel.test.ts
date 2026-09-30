@@ -34,4 +34,21 @@ describe('Relay internal device panel', () => {
     expect(endpoint).toContain('relay.vidi.ilgax.dev')
     expect(panel.text()).toContain('vidi.ilgax.dev and all subdomains')
   })
+  it('keeps device controls usable when activity is unavailable', async () => {
+    vi.mocked(api.get).mockImplementation(async path => {
+      if (path.endsWith('network-activity')) throw new Error('unavailable')
+      return {data: path.endsWith('config') ? config : {desired: {mode: 'weaker', override: 'enabled'}, profile_state: 'missing', authentication: 'dedicated_pkcs12', health: 'awaiting_first_activity', last_authenticated_at: null}}
+    })
+    const panel = mountPanel(); await flushPromises()
+    expect(panel.find('[role="alert"]').text()).toContain('Relay information or update unavailable')
+    expect((panel.get('select').element as HTMLSelectElement).value).toBe('enabled')
+    expect(panel.text()).toContain('Waiting for first authenticated activity')
+  })
+  it('shows the endpoint read-only because the server accepts only the audited value', async () => {
+    const panel = mountPanel(); await flushPromises()
+    const endpoint = panel.findAll('input').find(i => (i.element as HTMLInputElement).value.includes('well-known/masque'))!
+    expect(endpoint.attributes('readonly')).toBeDefined()
+    await panel.get('form').trigger('submit'); await flushPromises()
+    expect(api.put).toHaveBeenCalledWith('/teacher/relay/config', expect.objectContaining({endpoint: config.endpoint}))
+  })
 })

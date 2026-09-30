@@ -1,6 +1,7 @@
 """Relay is a first-class production service across Operations evidence."""
 
 import json
+from pathlib import Path
 
 import pytest
 from vidi_ops import executor
@@ -159,3 +160,71 @@ def test_observation_schema_accepts_exactly_seven_services():
     base["services"].append({"Service": "admin", "State": "running", "Health": "healthy"})
     with pytest.raises(ValueError):
         HostObservation.model_validate(base)
+
+
+class BaseProjectRunner(PsRunner):
+    """Current releases: every service, Relay included, is in the base project."""
+
+    def run(self, arguments, **_kwargs):
+        self.commands.append(list(arguments))
+        if self.base_fail:
+            return 1, ""
+        rows = [
+            {
+                "Service": name,
+                "ID": f"{index + 1:064x}",
+                "State": "running",
+                "Health": "healthy",
+            }
+            for index, name in enumerate(SERVICES)
+        ]
+        return 0, json.dumps(rows)
+
+
+@pytest.fixture
+def base_adapter(adapter, tmp_path):
+    adapter, _ = adapter
+    (tmp_path / "deploy/relay.compose.yml").unlink()
+    (tmp_path / "docker-compose.yml").write_text(
+        "services:\n  core:\n    image: core\n  relay:\n    container_name: relay\n"
+        "volumes:\n  relay_unconfigured_tls:\n"
+    )
+    runner = BaseProjectRunner()
+    adapter.runner = runner
+    return adapter, runner
+
+
+def test_repository_compose_declares_relay_in_the_base_project():
+    root = Path(__file__).resolve().parents[3]
+    assert executor.RELAY_SERVICE.search((root / "docker-compose.yml").read_text())
+    assert not (root / "deploy/relay.compose.yml").exists()
+
+
+def test_base_project_relay_is_observed_without_the_legacy_project(base_adapter):
+    adapter, runner = base_adapter
+    assert adapter.relay_in_base() and adapter.relay_managed()
+    data = adapter.diagnostics()
+    assert [service["Service"] for service in data["services"]] == list(SERVICES)
+    relay = next(s for s in data["services"] if s["Service"] == "relay")
+    assert relay["State"] == "running" and relay["Health"] == "healthy"
+    assert all("deploy/relay.compose.yml" not in command for command in runner.commands)
+
+
+def test_base_project_relay_routes_logs_and_shutdown_to_the_base_file(base_adapter):
+    adapter, runner = base_adapter
+    result = adapter.execute("logs", {"service": "relay", "lines": 5}, None)
+    assert result["exit_code"] == 0
+    command = runner.commands[-1]
+    assert command[command.index("-f") + 1] == "docker-compose.yml"
+    assert command[-1] == "relay"
+    stop = adapter.compose_for_service("relay", "stop", "--timeout", "60", "relay")
+    assert stop[stop.index("-f") + 1] == "docker-compose.yml"
+
+
+def test_base_project_relay_lookup_failure_is_unavailable_not_omitted(base_adapter):
+    adapter, runner = base_adapter
+    runner.base_fail = True
+    data = adapter.diagnostics()
+    assert data["service_probe"] == "unavailable"
+    relay = next(s for s in data["services"] if s["Service"] == "relay")
+    assert relay["State"] is None and relay["Health"] is None
