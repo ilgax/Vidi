@@ -74,5 +74,5 @@ INSERT INTO repair_jobs VALUES(gen_random_uuid(),'repairing',now()-interval '10 
 	require.Equal(t, 2, count)
 	require.NoError(t, MigrateSchema(ctx))
 	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM publish_schema_migrations").Scan(&count))
-	require.Equal(t, len(schemaMigrations)+16, count)
+	require.Equal(t, len(schemaMigrations)+17, count)
 }
