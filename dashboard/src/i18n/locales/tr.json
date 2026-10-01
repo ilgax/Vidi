@@ -442,7 +442,6 @@
       "add_manual": "Uygulama ekle",
       "invalid_package": "Geçerli bir Android paket adı girin.",
       "invalid_identifier": "Seçili platform için geçerli bir uygulama kimliği girin.",
-      "ios_rule_unavailable": "DeviceActivity desteği eklenene kadar iOS'ta kullanılamaz.",
       "inheritance_help": "Kurallar alan bazında cihaz, öğrenci ve öğretmen sırasıyla çözülür. Devral daha geniş değeri korur; Kapalı açık bir geçersiz kılmadır.",
       "observed": "Gözlemlendi",
       "manual": "Elle eklenen",

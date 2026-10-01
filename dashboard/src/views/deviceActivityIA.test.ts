@@ -6,7 +6,11 @@ import { createI18n } from 'vue-i18n'
 import DeviceDetailView from './DeviceDetailView.vue'
 import ActivityView from './ActivityView.vue'
 import TeacherProtectionPanel from '../components/TeacherProtectionPanel.vue'
-import { activityLocation, legacyDeviceLocation } from '../activityNavigation'
+import {
+  activityLocation,
+  legacyDeviceLocation,
+  protectionCheckLocation,
+} from '../activityNavigation'
 import en from '../i18n/locales/en.json'
 import type { Device } from '../teacherDevice'
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }))
@@ -193,6 +197,22 @@ describe('teacher Device Details and Activity boundary', () => {
     )
     expect(legacyDeviceLocation('device-one', '#vpn-recovery')).toBe(
       '/devices/device-one/protection',
+    )
+  })
+})
+describe('protection check navigation', () => {
+  it('opens the page that manages or observes each check', () => {
+    expect(protectionCheckLocation('management', 'device-one')).toBe(
+      '/devices/device-one/settings',
+    )
+    expect(protectionCheckLocation('restrictions', 'device-one')).toBe(
+      '/devices/device-one/apps',
+    )
+    expect(protectionCheckLocation('dns', 'device-one')).toEqual(
+      activityLocation('network', 'device-one'),
+    )
+    expect(protectionCheckLocation('network', 'device-one')).toEqual(
+      activityLocation('network', 'device-one'),
     )
   })
 })

@@ -1,9 +1,22 @@
-export function formatDeviceDate(iso: string): string {
-  return new Date(iso).toLocaleDateString()
+// Long-form dates ("14 September 2026") for standalone values such as the
+// enrollment date. English uses the day-first en-GB order.
+export function formatDeviceDate(iso: string, locale?: string): string {
+  return new Date(iso).toLocaleDateString(locale?.startsWith('tr') ? 'tr-TR' : 'en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
+}
+
+// Compact dd/mm/yyyy dates for dense rows and timestamps.
+export function formatDeviceShortDate(iso: string): string {
+  const date = new Date(iso)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`
 }
 
 export function formatDeviceDateTime(iso: string): string {
-  return new Date(iso).toLocaleString()
+  return `${formatDeviceShortDate(iso)} ${formatDeviceTime(iso)}`
 }
 
 export function formatDeviceTime(iso: string): string {

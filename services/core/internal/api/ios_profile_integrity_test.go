@@ -84,11 +84,57 @@ func TestProfileIntegrityHistoricalExpectation(t *testing.T) {
 	require.Equal(t, m, n)
 	require.Empty(t, m.Signer)
 	require.Empty(t, m.Identifier)
+	require.Empty(t, m.UUID)
+	require.Nil(t, m.Version)
 	require.Len(t, m.Payloads, 3)
 	for _, p := range m.Payloads {
-		require.NotEmpty(t, p.UUID)
+		require.NotEmpty(t, p.Type)
+		require.Empty(t, p.UUID)
 		require.Empty(t, p.Identifier)
+		require.Nil(t, p.Version)
 	}
+}
+
+// Devices enrolled before download-time capture carry profiles from earlier
+// generators. Their UUIDs and versions differ from today's output and must not
+// read as drift, while a removed payload still does.
+func TestProfileIntegrityHistoricalExpectationPinsPresenceOnly(t *testing.T) {
+	_, p := bootstrapFixture(t)
+	older := int64(2)
+	p.UUID = uuid.NewString()
+	p.Version = &older
+	for i := range p.Content {
+		p.Content[i].UUID = uuid.NewString()
+		p.Content[i].Version = &older
+	}
+	m, err := historicalBootstrapManifest(uuid.New())
+	require.NoError(t, err)
+	state, dims := compareBootstrap(m, []reportedProfile{p})
+	require.Equal(t, "current", state)
+	for _, name := range []string{"profile", "mdm", "dns", "identity", "signer"} {
+		require.NotEqual(t, "changed", dims[name], name)
+	}
+
+	// Expectations persisted before this change still carry generator UUIDs.
+	legacy, err := generatedBootstrapManifest([]byte(generateProfileXMLWithDNS(uuid.New(), "", nil, "en", IOSDNSConfig{})), nil, false)
+	require.NoError(t, err)
+	legacy.Identifier = ""
+	for i := range legacy.Payloads {
+		legacy.Payloads[i].Identifier = ""
+	}
+	state, _ = compareBootstrap(legacy, []reportedProfile{p})
+	require.Equal(t, "current", state)
+
+	var content []profilePayloadMetadata
+	for _, v := range p.Content {
+		if v.Type != "com.apple.dnsSettings.managed" {
+			content = append(content, v)
+		}
+	}
+	p.Content = content
+	state, dims = compareBootstrap(m, []reportedProfile{p})
+	require.Equal(t, "drifted", state)
+	require.Equal(t, "changed", dims["dns"])
 }
 func TestProfileIntegrityRelayEvidence(t *testing.T) {
 	now := time.Now()

@@ -58,23 +58,35 @@ func generatedBootstrapManifest(xml, body []byte, signed bool) (profileManifest,
 	return m, nil
 }
 func historicalBootstrapManifest(id uuid.UUID) (profileManifest, error) {
-	// Reuse the generator, with no identity material or DNS credential. Domain
-	// history and signing history are not provable, so do not pin those fields.
+	// Reuse the generator, with no identity material or DNS credential, only for
+	// the payload types it emits.
 	xml := generateProfileXMLWithDNS(id, "", nil, "en", IOSDNSConfig{})
 	m, err := generatedBootstrapManifest([]byte(xml), nil, false)
-	m.Identifier = ""
-	for i := range m.Payloads {
-		m.Payloads[i].Identifier = ""
+	return presenceOnlyManifest(m), err
+}
+
+// Profiles installed before download-time capture were produced by earlier
+// generators whose identifiers, UUIDs and versions are not provable, so an
+// expectation without a captured identifier pins payload presence only. A
+// removed payload still drifts; regenerated UUIDs never do.
+func presenceOnlyManifest(m profileManifest) profileManifest {
+	payloads := make([]profilePayloadMetadata, len(m.Payloads))
+	for i, p := range m.Payloads {
+		payloads[i] = profilePayloadMetadata{Type: p.Type}
 	}
-	return m, err
+	return profileManifest{Payloads: payloads, ContentKnown: m.ContentKnown, Signer: m.Signer}
 }
 
 func compareBootstrap(expected profileManifest, profiles []reportedProfile) (string, map[string]string) {
+	if expected.Identifier == "" {
+		// Includes historical expectations already persisted with generator UUIDs.
+		expected = presenceOnlyManifest(expected)
+	}
 	dims := map[string]string{"profile": "unverified", "mdm": "unverified", "dns": "unverified", "identity": "unverified", "signer": "unverified"}
 	var found *profileManifest
 	for _, p := range profiles {
 		m := manifestFromProfile(p)
-		candidate := strings.EqualFold(m.UUID, expected.UUID) || (expected.Identifier != "" && m.Identifier == expected.Identifier)
+		candidate := (expected.UUID != "" && strings.EqualFold(m.UUID, expected.UUID)) || (expected.Identifier != "" && m.Identifier == expected.Identifier)
 		for _, payload := range m.Payloads {
 			if payload.Type == "com.apple.mdm" {
 				candidate = true

@@ -73,7 +73,7 @@ import {computed, onMounted, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
 import MediaActivityImage from './MediaActivityImage.vue'
-import {formatDeviceDate, formatDeviceDateTime, formatDeviceTime} from '../deviceDetailFormatting'
+import {formatDeviceDateTime, formatDeviceShortDate, formatDeviceTime} from '../deviceDetailFormatting'
 import {
   mediaActivityBelongsToScope,
   mediaActivityRequestParams,
@@ -176,7 +176,7 @@ function rangeLabel(activity: MediaActivity): string {
   const start = formatDeviceTime(activity.first_started_at)
   const end = formatDeviceTime(activity.last_ended_at)
   if (mediaRangeNeedsDate(activity.first_started_at)) {
-    return `${formatDeviceDate(activity.first_started_at)} ${start}–${end}`
+    return `${formatDeviceShortDate(activity.first_started_at)} ${start}–${end}`
   }
   return `${start}–${end}`
 }
