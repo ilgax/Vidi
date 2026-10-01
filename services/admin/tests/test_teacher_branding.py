@@ -52,6 +52,7 @@ def test_get_without_branding_returns_app_defaults(client, as_teacher):
         "home_image_url": None,
         "lock_image_url": None,
         "app_block_image_url": None,
+        "launcher_icon": None,
         "updated_at": None,
     }
 
@@ -173,3 +174,65 @@ def test_home_image_is_its_own_slot(client, as_teacher, mock_session, monkeypatc
     assert row.home_image_url == home_url
     assert row.lock_image_url is None
     assert row.app_block_image_url is None
+
+
+def _signed_in(teacher, actor):
+    """Authenticate as `actor`, acting on `teacher` (impersonation when they differ)."""
+    from fastapi import Request
+
+    from app import main as app_module
+    from app.core.permissions import get_current_user
+
+    def current_user(request: Request):
+        request.state.auth_user = actor
+        return teacher
+
+    app_module.app.dependency_overrides[get_current_user] = current_user
+
+
+def test_developer_sets_a_bundled_launcher_icon(client, teacher, mock_session):
+    developer = make_user(uuid.uuid4(), role="dev")
+    _signed_in(teacher, developer)
+
+    response = client.put(
+        "/api/teacher/branding/launcher-icon", json={"key": "umit_yilmaz"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["launcher_icon"] == "umit_yilmaz"
+    row = _stored(mock_session)
+    assert row.teacher_id == teacher.id
+    assert row.launcher_icon == "umit_yilmaz"
+    branding_router.audit.assert_awaited()
+    assert branding_router.audit.await_args.kwargs["actor"] is developer
+
+
+def test_teacher_cannot_pick_a_launcher_icon(client, teacher, mock_session):
+    _signed_in(teacher, teacher)
+
+    response = client.put(
+        "/api/teacher/branding/launcher-icon", json={"key": "umit_yilmaz"}
+    )
+
+    assert response.status_code == 403
+    mock_session.add.assert_not_called()
+
+
+@pytest.mark.parametrize("key", ["", "Umit", "../icon", "a" * 41, "umit-yilmaz"])
+def test_launcher_icon_key_must_name_a_bundled_resource(client, teacher, key):
+    _signed_in(teacher, make_user(uuid.uuid4(), role="dev"))
+
+    response = client.put("/api/teacher/branding/launcher-icon", json={"key": key})
+
+    assert response.status_code == 422
+
+
+def test_clearing_the_launcher_icon_restores_the_vidi_icon(client, teacher, mock_session):
+    existing = TeacherBranding(teacher_id=teacher.id, launcher_icon="umit_yilmaz")
+    mock_session.execute = AsyncMock(return_value=MockScalarResult(existing))
+    _signed_in(teacher, make_user(uuid.uuid4(), role="dev"))
+
+    response = client.put("/api/teacher/branding/launcher-icon", json={"key": None})
+
+    assert response.status_code == 200
+    assert existing.launcher_icon is None

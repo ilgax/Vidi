@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,7 +36,14 @@ class BrandingRead(BaseModel):
     home_image_url: str | None = None
     lock_image_url: str | None = None
     app_block_image_url: str | None = None
+    launcher_icon: str | None = None
     updated_at: datetime | None = None
+
+
+class LauncherIconUpdate(BaseModel):
+    # Names a launcher icon bundled in the Android app; null restores the
+    # Vidi icon. The app ignores keys it does not bundle.
+    key: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,40}$")
 
 
 def _require_branding_owner(teacher: User) -> None:
@@ -56,6 +63,7 @@ def _read(branding: TeacherBranding | None) -> BrandingRead:
         home_image_url=branding.home_image_url,
         lock_image_url=branding.lock_image_url,
         app_block_image_url=branding.app_block_image_url,
+        launcher_icon=branding.launcher_icon,
         updated_at=branding.updated_at,
     )
 
@@ -69,27 +77,41 @@ async def _get_branding(
     return (await session.execute(query)).scalar_one_or_none()
 
 
-async def _set_image(
-    teacher: User, session: AsyncSession, kind: BrandingImageKind, url: str | None
+async def _set_field(
+    teacher: User,
+    session: AsyncSession,
+    column: str,
+    value: str | None,
+    *,
+    actor: User,
+    details: dict[str, str],
 ) -> BrandingRead:
     branding = await _get_branding(teacher, session, for_update=True)
     if branding is None:
-        if url is None:
+        if value is None:
             return BrandingRead()
         branding = TeacherBranding(teacher_id=teacher.id)
         session.add(branding)
-    setattr(branding, _COLUMNS[kind], url)
+    setattr(branding, column, value)
     await session.commit()
     await session.refresh(branding)
     await audit(
         session,
-        actor=teacher,
-        action="teacher.branding.update" if url else "teacher.branding.reset",
+        actor=actor,
+        action="teacher.branding.update" if value else "teacher.branding.reset",
         target_type="teacher",
         target_id=str(teacher.id),
-        details={"image": kind},
+        details=details,
     )
     return _read(branding)
+
+
+async def _set_image(
+    teacher: User, session: AsyncSession, kind: BrandingImageKind, url: str | None
+) -> BrandingRead:
+    return await _set_field(
+        teacher, session, _COLUMNS[kind], url, actor=teacher, details={"image": kind}
+    )
 
 
 @router.get("/branding", response_model=DataResponse[BrandingRead])
@@ -144,3 +166,31 @@ async def reset_branding_image(
 ) -> DataResponse[BrandingRead]:
     _require_branding_owner(teacher)
     return DataResponse(data=await _set_image(teacher, session, kind, None))
+
+
+@router.put("/branding/launcher-icon", response_model=DataResponse[BrandingRead])
+async def set_launcher_icon(
+    request: Request,
+    body: LauncherIconUpdate,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[BrandingRead]:
+    _require_branding_owner(teacher)
+    # Launcher icons ship inside the app, so only a developer, impersonating
+    # the teacher, picks one that a release actually bundles.
+    actor: User = request.state.auth_user
+    if actor.role != "dev":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only developers can change the launcher icon",
+        )
+    return DataResponse(
+        data=await _set_field(
+            teacher,
+            session,
+            "launcher_icon",
+            body.key,
+            actor=actor,
+            details={"launcher_icon": body.key or "default"},
+        )
+    )

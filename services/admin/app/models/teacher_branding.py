@@ -25,6 +25,9 @@ class TeacherBranding(Base):
     lock_image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Shown on the Android overlay that covers a blocked app.
     app_block_image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Key of a launcher icon bundled in the Android app; NULL keeps the
+    # Vidi icon. Only developers set it, to a key a release bundles.
+    launcher_icon: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

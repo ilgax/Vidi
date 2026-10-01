@@ -109,8 +109,8 @@ class AndroidPackagingContractTest {
         assertTrue(legacyRound.isFile)
         assertTrue(adaptive.readText().contains("@drawable/ic_launcher_artwork"))
         assertTrue(round.readText().contains("@drawable/ic_launcher_artwork"))
-        // The launcher shows the generic Vidi eye; teachers brand the app
-        // after enrollment, so no teacher artwork ships in the APK.
+        // The default launcher icon is the generic Vidi eye. Teacher icons
+        // are separate launcher aliases (see LauncherIconsTest).
         assertTrue(artwork.readText().contains("<vector"))
         assertTrue(adaptive.readText().contains("<monochrome android:drawable=\"@drawable/ic_launcher_artwork\""))
         assertTrue(round.readText().contains("<monochrome android:drawable=\"@drawable/ic_launcher_artwork\""))

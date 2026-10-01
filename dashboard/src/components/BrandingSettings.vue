@@ -35,19 +35,34 @@
       </div>
     </div>
     <p class="text-xs text-slate-500 dark:text-slate-400">{{ t('account.branding.formats') }}</p>
+
+    <div v-if="!loading && !loadFailed" class="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-4">
+      <p class="text-sm font-semibold text-slate-900 dark:text-slate-100">{{ t('account.branding.launcher.title') }}</p>
+      <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+        {{ branding.launcher_icon ? t('account.branding.launcher.custom', { key: branding.launcher_icon }) : t('account.branding.launcher.default') }}
+      </p>
+      <form v-if="canSetLauncherIcon" class="flex flex-wrap items-center gap-2" @submit.prevent="saveLauncherIcon()">
+        <label for="branding-launcher-icon" class="sr-only">{{ t('account.branding.launcher.key_label') }}</label>
+        <input id="branding-launcher-icon" v-model="launcherKey" type="text" maxlength="40" pattern="[a-z0-9_]{1,40}" class="input w-56" :placeholder="$t('account.branding.launcher.key_placeholder')" :disabled="busy !== null" />
+        <button type="submit" class="btn-secondary" :disabled="busy !== null || !launcherKey || launcherKey === branding.launcher_icon">{{ t('account.branding.launcher.btn_save') }}</button>
+        <button v-if="branding.launcher_icon" type="button" class="btn-secondary" :disabled="busy !== null" @click="saveLauncherIcon(null)">{{ t('account.branding.btn_reset') }}</button>
+        <p class="w-full text-xs text-slate-500 dark:text-slate-400">{{ t('account.branding.launcher.dev_help') }}</p>
+      </form>
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useToast } from '../composables/useToast'
+import { useAuthStore } from '../stores/auth'
 import UiIcon from './UiIcon.vue'
 
 type BrandingKind = 'home-image' | 'lock-image' | 'app-block-image'
 type BrandingField = 'home_image_url' | 'lock_image_url' | 'app_block_image_url'
-interface Branding { home_image_url: string | null; lock_image_url: string | null; app_block_image_url: string | null }
+interface Branding { home_image_url: string | null; lock_image_url: string | null; app_block_image_url: string | null; launcher_icon: string | null }
 
 const slots: { kind: BrandingKind; key: string; field: BrandingField }[] = [
   { kind: 'home-image', key: 'home_image', field: 'home_image_url' },
@@ -57,13 +72,20 @@ const slots: { kind: BrandingKind; key: string; field: BrandingField }[] = [
 
 const { t } = useI18n()
 const toast = useToast()
-const branding = reactive<Branding>({ home_image_url: null, lock_image_url: null, app_block_image_url: null })
+const branding = reactive<Branding>({ home_image_url: null, lock_image_url: null, app_block_image_url: null, launcher_icon: null })
+const auth = useAuthStore()
+// Launcher icons ship inside the app, so only a developer acting as the
+// teacher may point their branding at one.
+const canSetLauncherIcon = computed(() => auth.user?.role === 'dev' && !!auth.impersonateUser)
+const launcherKey = ref('')
 const inputs: Record<string, HTMLInputElement | null> = {}
 const loading = ref(true)
 const loadFailed = ref(false)
-const busy = ref<BrandingKind | null>(null)
+const busy = ref<BrandingKind | 'launcher-icon' | null>(null)
 
 function apply(data: Branding) {
+  branding.launcher_icon = data.launcher_icon ?? null
+  launcherKey.value = data.launcher_icon ?? ''
   branding.home_image_url = data.home_image_url
   branding.lock_image_url = data.lock_image_url
   branding.app_block_image_url = data.app_block_image_url
@@ -111,6 +133,21 @@ async function reset(kind: BrandingKind) {
     toast.add(t('account.branding.msg_reset'), 'success')
   } catch {
     toast.add(t('account.branding.err_reset'))
+  } finally {
+    busy.value = null
+  }
+}
+
+async function saveLauncherIcon(value?: string | null) {
+  const key = value === undefined ? launcherKey.value.trim() : value
+  if (busy.value) return
+  busy.value = 'launcher-icon'
+  try {
+    const { data } = await api.put('/teacher/branding/launcher-icon', { key })
+    apply(data.data)
+    toast.add(t(key ? 'account.branding.launcher.msg_saved' : 'account.branding.msg_reset'), 'success')
+  } catch {
+    toast.add(t('account.branding.launcher.err_save'))
   } finally {
     busy.value = null
   }

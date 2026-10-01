@@ -18,6 +18,7 @@ import com.vidi.android.data.api.CheckinRequestBody
 import com.vidi.android.data.local.BrandingImages
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.util.DeviceInfo
+import com.vidi.android.ui.LauncherIcons
 import com.vidi.android.update.MandatoryUpdatePolicyChecker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -125,6 +126,7 @@ class HeartbeatWorker(
                     data?.branding?.let { branding ->
                         deviceStore.saveBranding(branding)
                         BrandingImages.prefetch(applicationContext, branding)
+                        applyLauncherIcon(branding.launcher_icon)
                     }
                     data?.app_access_decisions?.forEach { AppAccessNotifications.show(applicationContext, deviceId, it) }
                     data?.app_block_policy?.let { policy ->
@@ -228,6 +230,8 @@ class HeartbeatWorker(
                     // Lock, reset the revision domain and clear the marker
                     // before erasing identity and enrollment-owned work.
                     MandatoryUpdatePolicyChecker.clearForUnenrollment(applicationContext)
+                    // An unenrolled device is no longer any teacher's.
+                    applyLauncherIcon(null)
                     MonitoringShutdown(
                         releaseSecureLock = {
                             EnforcementRuntime.get(applicationContext)
@@ -264,6 +268,15 @@ class HeartbeatWorker(
         } catch (exception: Exception) {
             Log.e("HeartbeatWorker", "Checkin failed", exception)
             Result.retry()
+        }
+    }
+
+    /** The launcher icon is cosmetic: a failed switch never fails the heartbeat. */
+    private fun applyLauncherIcon(key: String?) {
+        try {
+            LauncherIcons.apply(applicationContext, key)
+        } catch (failure: RuntimeException) {
+            Log.w("HeartbeatWorker", "Launcher icon unchanged", failure)
         }
     }
 }

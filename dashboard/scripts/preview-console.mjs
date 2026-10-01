@@ -49,7 +49,7 @@ const blocks = [{ id: 'block-1', domain: 'example-game.test', action: 'block', s
 let maintenance = false
 const schedules = [{ id: 'schedule-1', student_id: 'student-1', days_of_week: [1,2,3,4,5], start_time: '08:00:00', end_time: '16:00:00' }]
 const vpnRequests = {}
-const branding = { home_image_url: null, lock_image_url: null, app_block_image_url: null }
+const branding = { home_image_url: null, lock_image_url: null, app_block_image_url: null, launcher_icon: null }
 const brandingImages = {}
 
 function dnsStats(window) {
@@ -116,6 +116,7 @@ async function api(req, res) {
   if (path === '/auth/passkey/credentials') return send([{ id: 'sample-passkey', name: 'Classroom laptop', created_at: ago(2000), last_used_at: ago(20), transports: ['internal'], device_type: 'single_device' }])
   if (path === '/dev/teachers') return send([{ id: 'sample-teacher', name: 'Alex', surname: 'Morgan', student_count: 12, is_active: true, role: 'teacher', created_at: ago(20000) }])
   if (path === '/teacher/branding') return send(branding)
+  if (path === '/teacher/branding/launcher-icon') { branding.launcher_icon = body.key ?? null; return send(branding) }
   if (path === '/teacher/maintenance') { if (req.method === 'POST') maintenance = body.enabled; return send({ enabled: maintenance }) }
   if (path === '/teacher/students') { if (req.method === 'POST') students.push({ ...body, id: randomUUID(), is_active: true }); return send(students) }
   if (path.startsWith('/teacher/students/')) {

@@ -49,6 +49,11 @@ class BrandingImagesTest {
             """{"branding":{"home_image_url":"$home","lock_image_url":null,"app_block_image_url":"$block"}}""",
         )
         assertEquals(TeacherBranding(home, null, block), decoded.branding)
+        assertEquals(
+            "umit_yilmaz",
+            json.decodeFromString<CheckinResponseData>("""{"branding":{"launcher_icon":"umit_yilmaz"}}""")
+                .branding?.launcher_icon,
+        )
     }
 
     @Test

@@ -118,6 +118,9 @@ data class TeacherBranding(
     // here so the device can cache it before a lock arrives.
     val lock_image_url: String? = null,
     val app_block_image_url: String? = null,
+    // Key of a launcher icon bundled in the app; null or unknown keeps the
+    // Vidi icon.
+    val launcher_icon: String? = null,
 )
 
 @Serializable

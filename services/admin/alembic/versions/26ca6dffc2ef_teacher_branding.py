@@ -23,6 +23,7 @@ def upgrade() -> None:
         sa.Column("home_image_url", sa.Text(), nullable=True),
         sa.Column("lock_image_url", sa.Text(), nullable=True),
         sa.Column("app_block_image_url", sa.Text(), nullable=True),
+        sa.Column("launcher_icon", sa.Text(), nullable=True),
         sa.Column(
             "updated_at",
             sa.DateTime(timezone=True),

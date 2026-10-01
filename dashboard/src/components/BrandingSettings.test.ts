@@ -5,9 +5,11 @@ import { createI18n } from 'vue-i18n'
 import BrandingSettings from './BrandingSettings.vue'
 import en from '../i18n/locales/en.json'
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }))
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() }))
 vi.mock('../api', () => ({ default: api }))
 vi.mock('../composables/useToast', () => ({ useToast: () => ({ add: vi.fn() }) }))
+const auth = vi.hoisted(() => ({ user: { role: 'teacher' } as { role: string } | null, impersonateUser: null as { role: string } | null }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => auth }))
 
 const LOCK = 'https://res.cloudinary.com/demo/image/upload/vidi/branding/lock.png'
 const BLOCK = 'https://res.cloudinary.com/demo/image/upload/vidi/branding/block.png'
@@ -21,7 +23,11 @@ async function setup() {
 }
 
 describe('teacher branding settings', () => {
-  beforeEach(() => vi.resetAllMocks())
+  beforeEach(() => {
+    vi.resetAllMocks()
+    auth.user = { role: 'teacher' }
+    auth.impersonateUser = null
+  })
 
   it('shows the app defaults until the teacher uploads images', async () => {
     api.get.mockResolvedValue({ data: { data: { home_image_url: null, lock_image_url: null, app_block_image_url: null } } })
@@ -62,5 +68,29 @@ describe('teacher branding settings', () => {
 
     expect(api.delete).toHaveBeenCalledWith('/teacher/branding/lock-image')
     expect(wrapper.findAll('img').map(i => i.attributes('src'))).toEqual([BLOCK])
+  })
+
+  it('shows teachers their app icon without letting them change it', async () => {
+    api.get.mockResolvedValue({ data: { data: { home_image_url: null, lock_image_url: null, app_block_image_url: null, launcher_icon: 'umit_yilmaz' } } })
+    const wrapper = await setup()
+
+    expect(wrapper.text()).toContain('the icon “umit_yilmaz”')
+    expect(wrapper.find('#branding-launcher-icon').exists()).toBe(false)
+  })
+
+  it('lets a developer acting as the teacher pick a bundled icon', async () => {
+    auth.user = { role: 'dev' }
+    auth.impersonateUser = { role: 'teacher' }
+    api.get.mockResolvedValue({ data: { data: { home_image_url: null, lock_image_url: null, app_block_image_url: null, launcher_icon: null } } })
+    api.put.mockResolvedValue({ data: { data: { home_image_url: null, lock_image_url: null, app_block_image_url: null, launcher_icon: 'umit_yilmaz' } } })
+    const wrapper = await setup()
+
+    expect(wrapper.text()).toContain('show the Vidi icon')
+    await wrapper.get('#branding-launcher-icon').setValue('umit_yilmaz')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(api.put).toHaveBeenCalledWith('/teacher/branding/launcher-icon', { key: 'umit_yilmaz' })
+    expect(wrapper.text()).toContain('the icon “umit_yilmaz”')
   })
 })

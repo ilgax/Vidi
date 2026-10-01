@@ -1214,7 +1214,18 @@
       "msg_reset": "Default image restored.",
       "err_invalid": "File must be a supported image no larger than 5 MiB.",
       "err_upload": "Failed to upload image.",
-      "err_reset": "Failed to restore the default image."
+      "err_reset": "Failed to restore the default image.",
+      "launcher": {
+        "title": "App icon",
+        "default": "Students' devices show the Vidi icon.",
+        "custom": "Students' devices show the icon “{key}”, bundled in the Android app.",
+        "key_label": "Icon key",
+        "key_placeholder": "e.g. umit_yilmaz",
+        "btn_save": "Use icon",
+        "dev_help": "Developers only. Use the key of an icon bundled in the released Android app; devices on an older app keep the Vidi icon.",
+        "msg_saved": "App icon saved.",
+        "err_save": "Failed to save the app icon."
+      }
     },
     "language": {
       "title": "Language",
