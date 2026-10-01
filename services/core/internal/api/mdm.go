@@ -233,17 +233,17 @@ func HandleInternalDeviceLock(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if platform == "ios" {
-		// NanoMDM stores the DeviceLock command and delivers it on the device's
-		// next check-in. Delivery is not confirmed by enqueueing alone, so the
-		// dashboard keeps showing pending reconciliation until the device
-		// applies the lock command.
-		if err := enqueueIOSDeviceLock(r.Context(), deviceID, udid, "", ""); err != nil {
-			slog.Error("mdm lock: enqueue failed", "udid", udid, "err", err)
-			http.Error(w, "mdm fail", http.StatusInternalServerError)
+		// Like Android's nudge, this endpoint reconciles existing desired state.
+		// It cannot create an unrevisioned lock that survives teacher Unlock.
+		command, err := prepareIOSLockCommand(r.Context(), deviceID)
+		if err == nil && command != uuid.Nil {
+			err = dispatchIOSLockCommand(r.Context(), command)
+		}
+		if err != nil {
+			slog.Error("mdm lock: reconciliation deferred", "udid", udid, "err", err)
+			http.Error(w, "mdm fail", http.StatusServiceUnavailable)
 			return
 		}
-		slog.Info("mdm lock: enqueued", "udid", udid)
-
 	} else if platform == "android" && pushToken != nil && *pushToken != "" {
 		// Content-free nudge: the lock state itself is never sent over
 		// unauthenticated FCM — the device checks in and applies the

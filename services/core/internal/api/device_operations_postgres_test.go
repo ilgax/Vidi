@@ -673,6 +673,9 @@ func TestDeviceOperationsMigratedSchemaProbe(t *testing.T) {
 		require.Zero(t, sources)
 		require.Equal(t, 404, call("GET", "/operations/"+op, "", newOwner).Code)
 	})
+	t.Run("persistent iOS Secure Lock", func(t *testing.T) {
+		testPersistentIOSSecureLock(t, pool, student, teacher, call)
+	})
 	measureRealtimePostgres(t, pool)
 	t.Logf("production-chain operations probe: acceptance, receipt replay, status, ownership, version, source retention; %s", time.Now().UTC().Format(time.RFC3339))
 }
@@ -692,7 +695,12 @@ func TestDeviceOperationAcceptanceProcess(t *testing.T) {
 	teacher := uuid.MustParse(os.Getenv("VIDI_OPERATION_CHILD_TEACHER"))
 	router := chi.NewRouter()
 	router.Post("/devices/{id}/ios/apps/refresh", HandleTeacherRefreshIOSApps)
-	request := httptest.NewRequest("POST", "/devices/"+os.Getenv("VIDI_OPERATION_CHILD_DEVICE")+"/ios/apps/refresh", nil)
+	router.Post("/devices/{id}/lock", HandleTeacherLockDevice)
+	action := os.Getenv("VIDI_OPERATION_CHILD_ACTION")
+	if action == "" {
+		action = "ios/apps/refresh"
+	}
+	request := httptest.NewRequest("POST", "/devices/"+os.Getenv("VIDI_OPERATION_CHILD_DEVICE")+"/"+action, nil)
 	request.Header.Set("Idempotency-Key", os.Getenv("VIDI_OPERATION_CHILD_KEY"))
 	request = request.WithContext(context.WithValue(ctx, ctxTeacherKey{}, teacherCtx{ID: teacher, Role: "teacher", ActorID: teacher, ActorRole: "teacher"}))
 	response := httptest.NewRecorder()

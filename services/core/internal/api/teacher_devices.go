@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -507,7 +506,7 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 	deliveryStatus := "sent"
 	responseStatus := http.StatusOK
 	if !replayed && platform == "ios" {
-		_ = dispatchTrackedReadCommand(commandCtx, lockCommand)
+		_ = dispatchIOSLockCommand(commandCtx, lockCommand)
 		deliveryStatus = "pending_reconciliation"
 		responseStatus = http.StatusAccepted
 	} else if !replayed {
@@ -644,27 +643,14 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 
 // ── sendDeviceLockCommand ─────────────────────────────────────────────────────
 // Extracted for testability: triggers the platform-specific lock command.
-// For iOS it enqueues a NanoMDM DeviceLock. For Android it sends FCM.
+// Android receives a content-free FCM nudge. iOS never enqueues here.
 
 type lockOperationRevisionKey struct{}
 
+var errIOSLockNotDirect = errors.New("iOS DeviceLock is delivered by Secure Lock reconciliation")
+
 var sendAndroidCommand = fcm.SendCommand
 var firebaseCommandReady = fcm.Ready
-
-// enqueueIOSDeviceLock sends DeviceLock through the tracked command pipeline.
-// NanoMDM stores the command and hands it to the device on its next check-in;
-// command acknowledgements can therefore be correlated to the Vidi device.
-func enqueueIOSDeviceLock(ctx context.Context, deviceID uuid.UUID, enrollmentID, lockMessage, phoneNumber string) error {
-	if deviceID == uuid.Nil {
-		return fmt.Errorf("enqueue MDM lock: device id is required")
-	}
-	if _, err := enqueueCommand(ctx, deviceID, enrollmentID,
-		DeviceLockCommandPlist(lockMessage, phoneNumber), CommandPurposeDeviceLock, "",
-	); err != nil {
-		return fmt.Errorf("enqueue MDM lock: %w", err)
-	}
-	return nil
-}
 
 func sendDeviceLockCommand(
 	ctx context.Context,
@@ -677,11 +663,9 @@ func sendDeviceLockCommand(
 ) error {
 	switch platform {
 	case "ios":
-		lockMessage := ""
-		if message != nil {
-			lockMessage = *message
-		}
-		return enqueueIOSDeviceLock(context.WithValue(ctx, lockOperationRevisionKey{}, revision), deviceID, udid, lockMessage, "")
+		// iOS DeviceLock is accepted atomically with desired state and then
+		// delivered only by the revision-fenced Secure Lock reconciler.
+		return errIOSLockNotDirect
 
 	case "android":
 		// Content-free nudge: FCM is not authenticated, so it never carries
