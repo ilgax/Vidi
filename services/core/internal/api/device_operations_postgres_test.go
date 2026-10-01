@@ -584,6 +584,33 @@ func TestDeviceOperationsMigratedSchemaProbe(t *testing.T) {
 		require.NotContains(t, response.Body.String(), "enrollment")
 		t.Logf("authenticated public-reference status page: total queries=%d, handler=5, middleware/ownership/privacy=%d", queryCounter.count.Load(), queryCounter.count.Load()-5)
 	})
+	t.Run("developer follows a public reference and sees internal IDs", func(t *testing.T) {
+		developer := uuid.New()
+		_, err := pool.Exec(ctx, `INSERT INTO users(id,password_hash,role) VALUES($1,'fixture','dev')`, developer)
+		require.NoError(t, err)
+		var ref uuid.UUID
+		require.NoError(t, pool.QueryRow(ctx, `SELECT panel_ref FROM devices WHERE id=$1`, device).Scan(&ref))
+		public := "dvc_" + strings.ReplaceAll(ref.String(), "-", "")
+		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": developer.String(), "ver": 0, "exp": time.Now().Add(time.Minute).Unix()}).SignedString([]byte(jwtSecret()))
+		require.NoError(t, err)
+		router := chi.NewRouter()
+		router.With(RequireTeacher).Get("/devices/{id}/operations", HandleTeacherDeviceOperations)
+		for path, code := range map[string]int{
+			"/devices/" + public + "/operations":                      200,
+			"/devices/" + device.String() + "/operations":             200,
+			"/devices/dvc_" + strings.Repeat("0", 32) + "/operations": 400,
+		} {
+			req := httptest.NewRequest("GET", path, nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, req)
+			require.Equal(t, code, response.Code, path+": "+response.Body.String())
+			if code == 200 {
+				require.Contains(t, response.Body.String(), device.String())
+				require.NotContains(t, response.Body.String(), public)
+			}
+		}
+	})
 	t.Run("committed operation hint through authenticated v2 socket", func(t *testing.T) {
 		oldHub := GlobalHub
 		GlobalHub = NewHub()

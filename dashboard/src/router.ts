@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { sessionGuard } from './sessionGuard'
 import {legacyDeviceLocation} from './activityNavigation'
+import { devicePublicReferenceGuard } from './devicePublicReference'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -43,6 +44,7 @@ const router = createRouter({
 })
 
 router.beforeEach(sessionGuard)
+router.beforeEach(devicePublicReferenceGuard)
 router.beforeEach(to => to.path.startsWith('/devices/') ? legacyDeviceLocation(String(to.params.id), to.hash) : undefined)
 
 export default router

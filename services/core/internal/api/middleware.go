@@ -177,7 +177,14 @@ func RequireTeacher(next http.Handler) http.Handler {
 		if effectiveRole != "dev" || r.Header.Get("X-Impersonate") != "" {
 			servePanelDevicePrivacy(next, recorder, r.WithContext(ctx))
 		} else {
-			next.ServeHTTP(recorder, r.WithContext(ctx))
+			// Developers see internal IDs but may still follow a teacher-facing
+			// dvc_ link; resolve it on the way in without projecting the response.
+			r = r.WithContext(ctx)
+			if err := resolvePanelDeviceRequest(r); err != nil {
+				http.Error(w, "invalid device reference", http.StatusBadRequest)
+				return
+			}
+			next.ServeHTTP(recorder, r)
 		}
 
 		status := recorder.status
