@@ -50,6 +50,7 @@ func refreshProfileIntegrity(ctx context.Context) error {
 	return nil
 }
 func StartProfileIntegrityRefresh(ctx context.Context) {
+	startIOSLockEnforcement(ctx)
 	SafeGo(func() {
 		timer := time.NewTicker(time.Minute)
 		defer timer.Stop()

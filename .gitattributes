@@ -5,3 +5,4 @@ services/mdm/pool.patch text eol=lf whitespace=-space-before-tab
 
 # Relay patch context also includes blank lines prefixed by the diff marker.
 services/mdm/relay.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
+services/mdm/secure-lock.patch text eol=lf whitespace=-space-before-tab

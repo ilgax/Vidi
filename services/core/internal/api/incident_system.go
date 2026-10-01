@@ -33,7 +33,8 @@ func ReconcileSystemIncidents(ctx context.Context) error {
 func reconcileSystemIncidents(ctx context.Context) error {
 	rows, err := dbForContext(ctx).Query(ctx, `SELECT c.device_id,d.student_id,c.request_type,c.state,c.command_uuid FROM (
  SELECT DISTINCT ON(device_id,purpose) device_id,purpose,request_type,state,command_uuid
- FROM mdm_commands WHERE state IN ('failed','acknowledged') AND purpose NOT IN ('ios:AppCompliance','ios:AppRemediation') ORDER BY device_id,purpose,created_at DESC,id DESC
+ FROM mdm_commands WHERE state IN ('failed','acknowledged') AND purpose NOT IN ('ios:AppCompliance','ios:AppRemediation')
+ AND NOT (purpose='ios:DeviceLock' AND state='failed' AND error_message IS NOT DISTINCT FROM '`+iosLockIntentEnded+`') ORDER BY device_id,purpose,created_at DESC,id DESC
  ) c JOIN devices d ON d.id=c.device_id WHERE d.removed_at IS NULL`)
 	if err != nil {
 		return err

@@ -27,10 +27,10 @@ func dispatchTrackedReadCommand(ctx context.Context, command uuid.UUID) error {
 	var attempts int
 	claim := uuid.New()
 	err := dbForContext(ctx).QueryRow(ctx, `UPDATE mdm_commands c SET read_dispatch_lease_until=now()+interval '30 seconds',read_dispatch_claim=$2
-  FROM device_operations o,devices d,users u WHERE c.command_uuid=$1 AND (o.mdm_command_id=c.command_uuid OR o.kind='lock' AND o.device_id=c.device_id AND o.lock_revision=c.desired_revision) AND d.id=c.device_id AND u.id=d.student_id
-  AND c.purpose IN ('ios:InstalledAppList','ios:DeviceInformation','ios:ProfileList','ios:DeviceLock') AND c.state IN ('queued','pending','not_now')
+  FROM device_operations o,devices d,users u WHERE c.command_uuid=$1 AND o.mdm_command_id=c.command_uuid AND d.id=c.device_id AND u.id=d.student_id
+  AND c.purpose IN ('ios:InstalledAppList','ios:DeviceInformation','ios:ProfileList') AND c.state IN ('queued','pending','not_now')
   AND (c.read_dispatch_lease_until IS NULL OR c.read_dispatch_lease_until<now()) AND c.read_dispatch_after<=now()
-  AND (o.kind<>'lock' OR o.lock_revision=d.lock_revision AND d.locked_until>now()) AND d.removed_at IS NULL AND d.ios_enrollment_generation=o.enrollment_generation AND d.udid=c.enrollment_id AND u.is_active
+  AND d.removed_at IS NULL AND d.ios_enrollment_generation=o.enrollment_generation AND d.udid=c.enrollment_id AND u.is_active
   RETURNING c.device_id,u.created_by,c.enrollment_id,c.plist,c.read_dispatch_attempts`, command, claim).Scan(&device, &teacher, &enrollment, &body, &attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -53,7 +53,7 @@ func dispatchTrackedReadCommand(ctx context.Context, command uuid.UUID) error {
 		defer release()
 	}
 	var current bool
-	err = dbForContext(protected).QueryRow(protected, `SELECT EXISTS(SELECT 1 FROM mdm_commands c JOIN device_operations o ON (o.mdm_command_id=c.command_uuid OR o.kind='lock' AND o.device_id=c.device_id AND o.lock_revision=c.desired_revision) JOIN devices d ON d.id=c.device_id JOIN users u ON u.id=d.student_id WHERE c.command_uuid=$1 AND c.read_dispatch_claim=$3 AND c.read_dispatch_lease_until>now() AND c.state IN ('queued','pending','not_now') AND (o.kind<>'lock' OR o.lock_revision=d.lock_revision AND d.locked_until>now()) AND d.removed_at IS NULL AND d.ios_enrollment_generation=o.enrollment_generation AND d.udid=c.enrollment_id AND u.created_by=$2 AND u.is_active)`, command, teacher, claim).Scan(&current)
+	err = dbForContext(protected).QueryRow(protected, `SELECT EXISTS(SELECT 1 FROM mdm_commands c JOIN device_operations o ON o.mdm_command_id=c.command_uuid JOIN devices d ON d.id=c.device_id JOIN users u ON u.id=d.student_id WHERE c.command_uuid=$1 AND c.read_dispatch_claim=$3 AND c.read_dispatch_lease_until>now() AND c.state IN ('queued','pending','not_now') AND d.removed_at IS NULL AND d.ios_enrollment_generation=o.enrollment_generation AND d.udid=c.enrollment_id AND u.created_by=$2 AND u.is_active)`, command, teacher, claim).Scan(&current)
 	if err != nil {
 		return err
 	}
@@ -98,7 +98,7 @@ func reconcileTrackedReadCommands(ctx context.Context) error {
 		return err
 	}
 
-	rows, err := dbForContext(ctx).Query(ctx, `SELECT c.command_uuid FROM mdm_commands c JOIN devices d ON d.id=c.device_id JOIN users u ON u.id=d.student_id WHERE d.removed_at IS NULL AND u.is_active AND EXISTS(SELECT 1 FROM device_operations o WHERE o.device_id=d.id AND o.enrollment_generation=d.ios_enrollment_generation AND (o.mdm_command_id=c.command_uuid OR o.kind='lock' AND o.lock_revision=c.desired_revision AND o.lock_revision=d.lock_revision AND d.locked_until>now())) AND d.udid=c.enrollment_id AND purpose IN ('ios:InstalledAppList','ios:DeviceInformation','ios:ProfileList','ios:DeviceLock') AND state IN ('queued','pending','not_now') AND read_dispatch_after<=now() AND (read_dispatch_lease_until IS NULL OR read_dispatch_lease_until<now()) ORDER BY read_dispatch_after,created_at LIMIT 10`)
+	rows, err := dbForContext(ctx).Query(ctx, `SELECT c.command_uuid FROM mdm_commands c JOIN devices d ON d.id=c.device_id JOIN users u ON u.id=d.student_id WHERE d.removed_at IS NULL AND u.is_active AND EXISTS(SELECT 1 FROM device_operations o WHERE o.device_id=d.id AND o.enrollment_generation=d.ios_enrollment_generation AND o.mdm_command_id=c.command_uuid) AND d.udid=c.enrollment_id AND purpose IN ('ios:InstalledAppList','ios:DeviceInformation','ios:ProfileList') AND state IN ('queued','pending','not_now') AND read_dispatch_after<=now() AND (read_dispatch_lease_until IS NULL OR read_dispatch_lease_until<now()) ORDER BY read_dispatch_after,created_at LIMIT 10`)
 	if err != nil {
 		return err
 	}
