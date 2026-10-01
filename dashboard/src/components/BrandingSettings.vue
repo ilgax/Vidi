@@ -10,25 +10,27 @@
       <p class="text-sm text-rose-600" role="alert">{{ t('account.branding.err_load') }}</p>
       <button type="button" class="btn-secondary" @click="load">{{ t('account.branding.retry') }}</button>
     </template>
-    <div v-else class="grid gap-4 sm:grid-cols-2">
-      <div v-for="slot in slots" :key="slot.kind" class="flex flex-col gap-3 rounded-md border border-slate-200 dark:border-slate-800 p-4">
-        <div class="flex-1 space-y-1">
-          <p class="text-sm font-semibold text-slate-900 dark:text-slate-100">{{ t(`account.branding.${slot.key}.title`) }}</p>
-          <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{{ t(`account.branding.${slot.key}.help`) }}</p>
-        </div>
-        <div class="mx-auto w-full max-w-[11rem] aspect-[683/1000] overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40">
+    <div v-else class="space-y-3">
+      <div v-for="slot in slots" :key="slot.kind" class="flex gap-4 rounded-md border border-slate-200 dark:border-slate-800 p-4">
+        <div class="w-24 shrink-0 aspect-[683/1000] overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40">
           <img v-if="branding[slot.field]" :src="branding[slot.field] ?? undefined" :alt="t(`account.branding.${slot.key}.title`)" class="h-full w-full object-cover" />
-          <div v-else class="flex h-full w-full flex-col items-center justify-center gap-2 px-3 text-center text-slate-400 dark:text-slate-500">
+          <div v-else class="flex h-full w-full flex-col items-center justify-center gap-1.5 px-2 text-center text-slate-400 dark:text-slate-500">
             <UiIcon name="image" />
-            <span class="text-xs font-medium">{{ t('account.branding.app_default') }}</span>
+            <span class="text-[11px] font-medium leading-tight">{{ t('account.branding.app_default') }}</span>
           </div>
         </div>
-        <input :ref="el => (inputs[slot.kind] = el as HTMLInputElement | null)" type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="hidden" :aria-label="t(`account.branding.${slot.key}.title`)" @change="upload(slot.kind, $event)" />
-        <div class="flex flex-wrap gap-2">
-          <button type="button" class="btn-secondary flex-1" :disabled="busy !== null" @click="inputs[slot.kind]?.click()">
-            {{ busy === slot.kind ? t('account.branding.btn_uploading') : t(branding[slot.field] ? 'account.branding.btn_replace' : 'account.branding.btn_upload') }}
-          </button>
-          <button v-if="branding[slot.field]" type="button" class="btn-secondary" :disabled="busy !== null" @click="reset(slot.kind)">{{ t('account.branding.btn_reset') }}</button>
+        <div class="flex min-w-0 flex-1 flex-col gap-3">
+          <div class="space-y-1">
+            <p class="text-sm font-semibold text-slate-900 dark:text-slate-100">{{ t(`account.branding.${slot.key}.title`) }}</p>
+            <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{{ t(`account.branding.${slot.key}.help`) }}</p>
+          </div>
+          <input :ref="el => (inputs[slot.kind] = el as HTMLInputElement | null)" type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="hidden" :aria-label="t(`account.branding.${slot.key}.title`)" @change="upload(slot.kind, $event)" />
+          <div class="mt-auto flex flex-wrap gap-2">
+            <button type="button" class="btn-secondary" :disabled="busy !== null" @click="inputs[slot.kind]?.click()">
+              {{ busy === slot.kind ? t('account.branding.btn_uploading') : t(branding[slot.field] ? 'account.branding.btn_replace' : 'account.branding.btn_upload') }}
+            </button>
+            <button v-if="branding[slot.field]" type="button" class="btn-secondary" :disabled="busy !== null" @click="reset(slot.kind)">{{ t('account.branding.btn_reset') }}</button>
+          </div>
         </div>
       </div>
     </div>
@@ -43,24 +45,26 @@ import api from '../api'
 import { useToast } from '../composables/useToast'
 import UiIcon from './UiIcon.vue'
 
-type BrandingKind = 'lock-image' | 'app-block-image'
-type BrandingField = 'lock_image_url' | 'app_block_image_url'
-interface Branding { lock_image_url: string | null; app_block_image_url: string | null }
+type BrandingKind = 'home-image' | 'lock-image' | 'app-block-image'
+type BrandingField = 'home_image_url' | 'lock_image_url' | 'app_block_image_url'
+interface Branding { home_image_url: string | null; lock_image_url: string | null; app_block_image_url: string | null }
 
 const slots: { kind: BrandingKind; key: string; field: BrandingField }[] = [
+  { kind: 'home-image', key: 'home_image', field: 'home_image_url' },
   { kind: 'lock-image', key: 'lock_image', field: 'lock_image_url' },
   { kind: 'app-block-image', key: 'app_block_image', field: 'app_block_image_url' },
 ]
 
 const { t } = useI18n()
 const toast = useToast()
-const branding = reactive<Branding>({ lock_image_url: null, app_block_image_url: null })
+const branding = reactive<Branding>({ home_image_url: null, lock_image_url: null, app_block_image_url: null })
 const inputs: Record<string, HTMLInputElement | null> = {}
 const loading = ref(true)
 const loadFailed = ref(false)
 const busy = ref<BrandingKind | null>(null)
 
 function apply(data: Branding) {
+  branding.home_image_url = data.home_image_url
   branding.lock_image_url = data.lock_image_url
   branding.app_block_image_url = data.app_block_image_url
 }

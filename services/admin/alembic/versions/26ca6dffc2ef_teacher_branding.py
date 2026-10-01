@@ -20,6 +20,7 @@ def upgrade() -> None:
     op.create_table(
         "teacher_branding",
         sa.Column("teacher_id", sa.UUID(), nullable=False),
+        sa.Column("home_image_url", sa.Text(), nullable=True),
         sa.Column("lock_image_url", sa.Text(), nullable=True),
         sa.Column("app_block_image_url", sa.Text(), nullable=True),
         sa.Column(

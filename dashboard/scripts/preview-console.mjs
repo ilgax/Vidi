@@ -49,7 +49,7 @@ const blocks = [{ id: 'block-1', domain: 'example-game.test', action: 'block', s
 let maintenance = false
 const schedules = [{ id: 'schedule-1', student_id: 'student-1', days_of_week: [1,2,3,4,5], start_time: '08:00:00', end_time: '16:00:00' }]
 const vpnRequests = {}
-const branding = { lock_image_url: null, app_block_image_url: null }
+const branding = { home_image_url: null, lock_image_url: null, app_block_image_url: null }
 const brandingImages = {}
 
 function dnsStats(window) {
@@ -72,10 +72,10 @@ async function api(req, res) {
   const url = new URL(req.url, 'http://localhost')
   const path = url.pathname.replace(/^\/api/, '')
   const send = (data, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ data })) }
-  const brandingImage = path.match(/^\/(?:teacher\/branding|preview-branding)\/(lock-image|app-block-image)$/)
+  const brandingImage = path.match(/^\/(?:teacher\/branding|preview-branding)\/(home-image|lock-image|app-block-image)$/)
   if (brandingImage) {
     const kind = brandingImage[1]
-    const field = kind === 'lock-image' ? 'lock_image_url' : 'app_block_image_url'
+    const field = kind.replaceAll('-', '_') + '_url'
     if (path.startsWith('/preview-branding/')) {
       const image = brandingImages[kind]
       if (!image) { res.writeHead(404); res.end(); return }

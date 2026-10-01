@@ -63,7 +63,7 @@ internal class AppBlockMonitor(
     private val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     private val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
     private val usageAccessChecker = UsageAccessChecker(context)
-    private val overlay = AppBlockOverlayController(context, parentScope)
+    private val overlay = AppBlockOverlayController(context, parentScope, deviceStore)
     private val access = AppAccessController(context, deviceStore)
     private val quotaStore = deviceStore.appBlockQuotaStore()
     private val policyClock = TrustedPolicyClock()

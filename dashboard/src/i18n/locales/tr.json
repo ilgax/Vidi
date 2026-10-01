@@ -1193,6 +1193,10 @@
       "err_load": "Marka ayarları yüklenemedi.",
       "retry": "Tekrar dene",
       "app_default": "Uygulama varsayılanı",
+      "home_image": {
+        "title": "Ana ekran görseli",
+        "help": "Android uygulamasının ana ekranında gösterilir."
+      },
       "lock_image": {
         "title": "Varsayılan kilit görseli",
         "help": "Kilitte ayrıca bir görsel seçilmediğinde kilitli Android cihazda gösterilir. Tek bir kilit için seçtiğiniz görsel her zaman önceliklidir."

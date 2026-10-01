@@ -105,6 +105,19 @@ data class CheckinResponseData(
     // Server enrollment generation learned from the authenticated heartbeat
     // for devices enrolled before this field existed.
     val media_enrollment_generation: String? = null,
+    // Absent from older servers and on a failed server read; the device then
+    // keeps the branding it last applied.
+    val branding: TeacherBranding? = null,
+)
+
+/** Images the device's teacher chose to replace the app's bundled artwork. */
+@Serializable
+data class TeacherBranding(
+    val home_image_url: String? = null,
+    // Already applied by the server to locks without their own image; carried
+    // here so the device can cache it before a lock arrives.
+    val lock_image_url: String? = null,
+    val app_block_image_url: String? = null,
 )
 
 @Serializable

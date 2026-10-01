@@ -49,6 +49,7 @@ def test_get_without_branding_returns_app_defaults(client, as_teacher):
 
     assert response.status_code == 200
     assert response.json()["data"] == {
+        "home_image_url": None,
         "lock_image_url": None,
         "app_block_image_url": None,
         "updated_at": None,
@@ -153,3 +154,22 @@ def test_invalid_image_is_rejected_before_storage(client, as_teacher, mock_sessi
 
     assert response.status_code == 400
     mock_session.add.assert_not_called()
+
+
+def test_home_image_is_its_own_slot(client, as_teacher, mock_session, monkeypatch):
+    home_url = "https://res.cloudinary.com/demo/image/upload/vidi/branding/home.png"
+    monkeypatch.setattr(
+        branding_router, "upload_lock_image", AsyncMock(return_value=home_url)
+    )
+
+    response = client.post(
+        "/api/teacher/branding/home-image",
+        files={"file": ("home.png", PNG, "image/png")},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["home_image_url"] == home_url
+    row = _stored(mock_session)
+    assert row.home_image_url == home_url
+    assert row.lock_image_url is None
+    assert row.app_block_image_url is None

@@ -1193,6 +1193,10 @@
       "err_load": "Branding could not be loaded.",
       "retry": "Try again",
       "app_default": "App default",
+      "home_image": {
+        "title": "Home screen image",
+        "help": "Shown on the main screen of the Android app."
+      },
       "lock_image": {
         "title": "Default lock image",
         "help": "Shown on a locked Android device when the lock has no image of its own. An image you pick for a single lock always takes precedence."

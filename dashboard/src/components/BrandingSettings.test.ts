@@ -24,10 +24,11 @@ describe('teacher branding settings', () => {
   beforeEach(() => vi.resetAllMocks())
 
   it('shows the app defaults until the teacher uploads images', async () => {
-    api.get.mockResolvedValue({ data: { data: { lock_image_url: null, app_block_image_url: null } } })
+    api.get.mockResolvedValue({ data: { data: { home_image_url: null, lock_image_url: null, app_block_image_url: null } } })
     const wrapper = await setup()
 
     expect(api.get).toHaveBeenCalledWith('/teacher/branding')
+    expect(wrapper.text()).toContain('Home screen image')
     expect(wrapper.text()).toContain('Default lock image')
     expect(wrapper.text()).toContain('App block image')
     expect(wrapper.findAll('img')).toHaveLength(0)
@@ -35,11 +36,11 @@ describe('teacher branding settings', () => {
   })
 
   it('uploads each image to its own branding slot', async () => {
-    api.get.mockResolvedValue({ data: { data: { lock_image_url: null, app_block_image_url: null } } })
-    api.post.mockResolvedValue({ data: { data: { lock_image_url: null, app_block_image_url: BLOCK } } })
+    api.get.mockResolvedValue({ data: { data: { home_image_url: null, lock_image_url: null, app_block_image_url: null } } })
+    api.post.mockResolvedValue({ data: { data: { home_image_url: null, lock_image_url: null, app_block_image_url: BLOCK } } })
     const wrapper = await setup()
 
-    const input = wrapper.findAll('input[type="file"]')[1]
+    const input = wrapper.findAll('input[type="file"]')[2]
     const file = new File(['png'], 'block.png', { type: 'image/png' })
     Object.defineProperty(input.element, 'files', { value: [file] })
     await input.trigger('change')
@@ -50,8 +51,8 @@ describe('teacher branding settings', () => {
   })
 
   it('restores the app default for one image only', async () => {
-    api.get.mockResolvedValue({ data: { data: { lock_image_url: LOCK, app_block_image_url: BLOCK } } })
-    api.delete.mockResolvedValue({ data: { data: { lock_image_url: null, app_block_image_url: BLOCK } } })
+    api.get.mockResolvedValue({ data: { data: { home_image_url: null, lock_image_url: LOCK, app_block_image_url: BLOCK } } })
+    api.delete.mockResolvedValue({ data: { data: { home_image_url: null, lock_image_url: null, app_block_image_url: BLOCK } } })
     const wrapper = await setup()
 
     const reset = wrapper.findAll('button').filter(b => b.text() === 'Use default')

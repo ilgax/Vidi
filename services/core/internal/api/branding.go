@@ -11,6 +11,7 @@ import (
 // TeacherBranding carries the images a teacher chose to replace the app's
 // generic defaults. Nil fields keep the defaults bundled in the app.
 type TeacherBranding struct {
+	HomeImageURL     *string `json:"home_image_url"`
 	LockImageURL     *string `json:"lock_image_url"`
 	AppBlockImageURL *string `json:"app_block_image_url"`
 }
@@ -21,13 +22,13 @@ type TeacherBranding struct {
 func teacherBrandingForDevice(ctx context.Context, deviceID uuid.UUID) (TeacherBranding, error) {
 	var branding TeacherBranding
 	err := dbForContext(ctx).QueryRow(ctx,
-		`SELECT b.lock_image_url, b.app_block_image_url
+		`SELECT b.home_image_url, b.lock_image_url, b.app_block_image_url
 		 FROM devices d
 		 JOIN users s ON s.id = d.student_id
 		 LEFT JOIN teacher_branding b ON b.teacher_id = s.created_by
 		 WHERE d.id = $1 AND d.platform = 'android'`,
 		deviceID,
-	).Scan(&branding.LockImageURL, &branding.AppBlockImageURL)
+	).Scan(&branding.HomeImageURL, &branding.LockImageURL, &branding.AppBlockImageURL)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TeacherBranding{}, nil
 	}

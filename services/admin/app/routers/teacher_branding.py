@@ -23,15 +23,17 @@ from app.services.storage import (
 
 router = APIRouter(prefix="/api/teacher", tags=["teacher-branding"])
 
-BrandingImageKind = Literal["lock-image", "app-block-image"]
+BrandingImageKind = Literal["home-image", "lock-image", "app-block-image"]
 
 _COLUMNS: dict[str, str] = {
+    "home-image": "home_image_url",
     "lock-image": "lock_image_url",
     "app-block-image": "app_block_image_url",
 }
 
 
 class BrandingRead(BaseModel):
+    home_image_url: str | None = None
     lock_image_url: str | None = None
     app_block_image_url: str | None = None
     updated_at: datetime | None = None
@@ -51,6 +53,7 @@ def _read(branding: TeacherBranding | None) -> BrandingRead:
     if branding is None:
         return BrandingRead()
     return BrandingRead(
+        home_image_url=branding.home_image_url,
         lock_image_url=branding.lock_image_url,
         app_block_image_url=branding.app_block_image_url,
         updated_at=branding.updated_at,

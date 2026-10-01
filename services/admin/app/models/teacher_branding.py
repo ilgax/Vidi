@@ -18,6 +18,8 @@ class TeacherBranding(Base):
         ForeignKey("users.id", ondelete="CASCADE"),
         primary_key=True,
     )
+    # Shown on the app's main screen once the device is enrolled.
+    home_image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Shown on a locked device only when the lock itself carries no image.
     # Images chosen for one specific lock always take precedence.
     lock_image_url: Mapped[str | None] = mapped_column(Text, nullable=True)

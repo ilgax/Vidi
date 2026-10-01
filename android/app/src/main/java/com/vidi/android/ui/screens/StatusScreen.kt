@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -94,6 +95,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     val deviceId by deviceStore.deviceIdFlow.collectAsState(initial = null)
     val dnsStatus by deviceStore.dnsStatusFlow.collectAsState(initial = "unknown")
     val devPortalBlocked by deviceStore.devPortalBlockedFlow.collectAsState(initial = false)
+    val homeImageUrl by deviceStore.homeImageUrlFlow.collectAsState(initial = null)
     val vpnConnected by VidiVpnService.connectionState.collectAsState()
     
     // Easter Egg Logic
@@ -424,6 +426,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
         dnsStatus = dnsStatus,
         checks = checks,
         deviceId = deviceId,
+        homeImageUrl = homeImageUrl,
         onNavigateToEnroll = onNavigateToEnroll,
         onStartMonitoring = ::startMonitoring,
         onFocusTap = {
@@ -457,6 +460,7 @@ internal fun StatusLayout(
     onNavigateToEnroll: () -> Unit,
     onStartMonitoring: () -> Unit,
     onFocusTap: () -> Unit,
+    homeImageUrl: String? = null,
 ) {
     val palette = LocalVidiPalette.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -502,7 +506,7 @@ internal fun StatusLayout(
                 }
                 Spacer(Modifier.height(24.dp))
                 Box(Modifier.layoutId(FocusSlot)) {
-                    Reveal(180) { FocusCard(onTap = onFocusTap) }
+                    Reveal(180) { FocusCard(imageUrl = null, onTap = onFocusTap) }
                 }
             } else {
                 val issues = checks.filterNot { it.healthy }
@@ -562,7 +566,7 @@ internal fun StatusLayout(
                 Reveal(160) { ChecksCard(checks) }
                 Spacer(Modifier.height(22.dp))
                 Box(Modifier.layoutId(FocusSlot)) {
-                    Reveal(220) { FocusCard(onTap = onFocusTap) }
+                    Reveal(220) { FocusCard(imageUrl = homeImageUrl, onTap = onFocusTap) }
                 }
             }
 
@@ -638,25 +642,41 @@ private fun FitToViewport(
 private const val FOCUS_ASPECT = 0.683f
 private const val FOCUS_MAX_WIDTH_FRACTION = 0.82f
 
-/** The student's motivation image; ten quick taps open the diagnostics portal. */
+/**
+ * The student's motivation image: the teacher's home image once enrolled,
+ * otherwise the bundled artwork. Ten quick taps open the diagnostics portal.
+ */
 @Composable
-private fun FocusCard(onTap: () -> Unit) {
+private fun FocusCard(imageUrl: String?, onTap: () -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Image(
-            painter = painterResource(id = R.drawable.focus_image),
-            contentDescription = stringResource(R.string.content_desc_focus),
-            modifier = Modifier
-                .fillMaxHeight()
-                .aspectRatio(FOCUS_ASPECT, matchHeightConstraintsFirst = true)
-                .shadow(18.dp, RoundedCornerShape(24.dp), clip = false)
-                .clip(RoundedCornerShape(24.dp))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onTap,
-                ),
-            contentScale = ContentScale.Crop,
-        )
+        val modifier = Modifier
+            .fillMaxHeight()
+            .aspectRatio(FOCUS_ASPECT, matchHeightConstraintsFirst = true)
+            .shadow(18.dp, RoundedCornerShape(24.dp), clip = false)
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onTap,
+            )
+        val bundled = painterResource(id = R.drawable.focus_image)
+        if (imageUrl != null) {
+            AsyncImage(
+                model = imageUrl,
+                contentDescription = stringResource(R.string.content_desc_focus),
+                placeholder = bundled,
+                error = bundled,
+                modifier = modifier,
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            Image(
+                painter = bundled,
+                contentDescription = stringResource(R.string.content_desc_focus),
+                modifier = modifier,
+                contentScale = ContentScale.Crop,
+            )
+        }
     }
 }
 
