@@ -66,7 +66,7 @@ func testIOSComplianceMigration(t *testing.T, existing bool) {
 		_, err = pool.Exec(ctx, "INSERT INTO publish_schema_migrations(name) VALUES($1)", fmt.Sprintf("%03d_ios_mdm", i+1))
 		require.NoError(t, err)
 	}
-	_, err = pool.Exec(ctx, "INSERT INTO publish_schema_migrations(name) VALUES('alerts_v2_20260908'),('alerts_v2_review_20260908'),('device_blackbox_20260915'),('device_operations_20260922')")
+	_, err = pool.Exec(ctx, "INSERT INTO publish_schema_migrations(name) VALUES('alerts_v2_20260908'),('alerts_v2_review_20260908'),('device_blackbox_20260915'),('device_operations_20260922'),('ios_secure_lock_20261001')")
 	require.NoError(t, err)
 	if existing {
 		_, err = pool.Exec(ctx, iosComplianceSchema)

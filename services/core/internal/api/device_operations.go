@@ -370,7 +370,12 @@ func operationChildren(r *http.Request, operations []deviceOperation) ([]deviceO
   receipt.command_uuid IS NOT NULL
   FROM device_operation_commands x JOIN mdm_commands c ON c.command_uuid=x.command_uuid JOIN devices d ON d.id=c.device_id
   LEFT JOIN mdm_inventory_receipts receipt ON receipt.command_uuid=c.command_uuid AND receipt.generation=d.ios_enrollment_generation
-  WHERE x.operation_id=ANY($1::text[]) ORDER BY x.operation_id,c.created_at`, ids)
+  WHERE x.operation_id=ANY($1::text[])
+  AND (c.purpose<>'ios:DeviceLock' OR c.command_uuid=(
+   SELECT latest.command_uuid FROM mdm_commands latest JOIN device_operation_commands linked ON linked.command_uuid=latest.command_uuid
+   WHERE linked.operation_id=x.operation_id AND latest.purpose='ios:DeviceLock'
+   ORDER BY (latest.state='acknowledged') DESC,CASE WHEN latest.state='acknowledged' THEN latest.created_at END ASC,latest.created_at DESC,latest.command_uuid DESC LIMIT 1))
+  ORDER BY x.operation_id,c.created_at`, ids)
 	if err != nil {
 		return nil, err
 	}

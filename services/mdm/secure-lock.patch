@@ -1,0 +1,52 @@
+diff --git a/http/mdm/mdm.go b/http/mdm/mdm.go
+--- a/http/mdm/mdm.go
++++ b/http/mdm/mdm.go
+@@ -75,7 +75,8 @@
+ 			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+ 			return
+ 		}
+-		respBytes, err := service.CommandAndReportResultsRequest(svc, RequestFromHTTP(r), bodyBytes)
++		mdmRequest := RequestFromHTTP(r)
++		respBytes, err := service.CommandAndReportResultsRequest(svc, mdmRequest, bodyBytes)
+ 		if err != nil {
+ 			logs := []interface{}{"msg", "command report results"}
+ 			httpStatus := http.StatusInternalServerError
+@@ -92,6 +93,14 @@
+ 			logs = append(logs, "http_status", httpStatus, "err", err)
+ 			logger.Info(logs...)
+ 			http.Error(w, http.StatusText(httpStatus), httpStatus)
++			return
++		}
++		enrollment := ""
++		if mdmRequest.EnrollID != nil {
++			enrollment = mdmRequest.ID
++		}
++		if vidiWriteSecureLockResponse(w, r, enrollment, respBytes) {
++			return
+ 		}
+ 		w.Write(respBytes)
+ 	}
+diff --git a/storage/pgsql/queue.go b/storage/pgsql/queue.go
+--- a/storage/pgsql/queue.go
++++ b/storage/pgsql/queue.go
+@@ -130,8 +130,8 @@
+ 	// Relay reports are retained as safe correlation metadata, never arbitrary
+ 	// device-provided error text or echoed payload. Atomic DB trigger scrubs the
+ 	// encrypted command on terminal reports even when the Core webhook is lost.
+-	var sensitive bool
+-	if err := s.db.QueryRowContext(r.Context(), `SELECT command LIKE $2 OR command LIKE '%<key>VidiRelayScrubbed</key>%' FROM commands WHERE command_uuid=$1`, result.CommandUUID, relaysecure.Prefix+"%").Scan(&sensitive); err != nil && !errors.Is(err, sql.ErrNoRows) {
++	var sensitive, persistentLock bool
++	if err := s.db.QueryRowContext(r.Context(), `SELECT command LIKE $2 OR command LIKE '%<key>VidiRelayScrubbed</key>%', request_type='DeviceLock' FROM commands WHERE command_uuid=$1`, result.CommandUUID, relaysecure.Prefix+"%").Scan(&sensitive, &persistentLock); err != nil && !errors.Is(err, sql.ErrNoRows) {
+ 		return err
+ 	}
+ 	if sensitive {
+@@ -146,7 +146,8 @@
+ 		}
+ 		result.Raw = raw
+ 	}
+-	if s.rm && !sensitive && result.Status != "NotNow" {
++	// Secure Lock needs durable terminal results even with delete=1 enabled.
++	if s.rm && !sensitive && !persistentLock && result.Status != "NotNow" {
+ 		return s.deleteCommandTx(r, result)
+ 	}
+ 	notNowConstants := "NULL, 0"

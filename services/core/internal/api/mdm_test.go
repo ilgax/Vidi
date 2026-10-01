@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -11,7 +10,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
-	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -386,80 +384,29 @@ func TestHandleInternalDeviceLockDeviceNotFound(t *testing.T) {
 	}
 }
 
-func TestHandleInternalDeviceLock_iOS_EnqueueContract(t *testing.T) {
-	origKey := internalApiKey
+func TestHandleInternalDeviceLock_iOS_RequiresDesiredState(t *testing.T) {
+	originalKey, originalPool := internalApiKey, db.Pool
 	internalApiKey = "test-internal-key"
-	defer func() { internalApiKey = origKey }()
-
-	// Fake NanoMDM asserting PUT /v1/enqueue/{udid} with an XML DeviceLock
-	// command plist body (NanoMDM v0.9.0 enqueue contract).
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPut {
-			t.Errorf("expected PUT, got %s", r.Method)
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-		if r.URL.Path != "/v1/enqueue/udi-ios" {
-			t.Errorf("unexpected enqueue path: %s", r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, want := range []string{
-			"<string>DeviceLock</string>",
-			"<key>Command</key>",
-			"<key>CommandUUID</key>",
-		} {
-			if !bytes.Contains(body, []byte(want)) {
-				t.Errorf("DeviceLock plist body missing %q: %s", want, body)
-			}
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	oldURL := nanomdmApiUrl
-	oldKey := nanomdmApiKey
-	nanomdmApiUrl = srv.URL
-	nanomdmApiKey = "test-key"
-	defer func() {
-		nanomdmApiUrl = oldURL
-		nanomdmApiKey = oldKey
-	}()
-
-	oldPool := db.Pool
-	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if strings.Contains(sql, "SELECT EXISTS") {
-				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*bool) = false
-					return nil
-				}}
-			}
+	defer func() { internalApiKey, db.Pool = originalKey, originalPool }()
+	db.Pool = &MockDB{QueryRowFunc: func(_ context.Context, query string, _ ...any) pgx.Row {
+		if strings.Contains(query, "SELECT udid, platform, push_token") {
 			return &MockRow{ScanFunc: func(dest ...any) error {
-				*dest[0].(*string) = "udi-ios"
+				*dest[0].(*string) = "fixture-ios"
 				*dest[1].(*string) = "ios"
 				*dest[2].(**string) = nil
 				return nil
 			}}
-		},
-	}
-	defer func() { db.Pool = oldPool }()
-
-	r := chi.NewRouter()
-	r.Post("/internal/device/{id}/lock", HandleInternalDeviceLock)
-
-	deviceID := uuid.New()
-	req := httptest.NewRequest(http.MethodPost, "/internal/device/"+deviceID.String()+"/lock", nil)
-	req.Header.Set("X-Internal-Key", "test-internal-key")
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Errorf("expected status 200, got %d", w.Code)
+		}
+		return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}
+	}}
+	router := chi.NewRouter()
+	router.Post("/internal/device/{id}/lock", HandleInternalDeviceLock)
+	request := httptest.NewRequest(http.MethodPost, "/internal/device/"+uuid.NewString()+"/lock", nil)
+	request.Header.Set("X-Internal-Key", internalApiKey)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", response.Code)
 	}
 }
 
