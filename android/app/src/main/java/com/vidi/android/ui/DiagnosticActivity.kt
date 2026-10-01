@@ -144,6 +144,12 @@ internal fun devErrorText(failure: Exception): String = when ((failure as? DevCo
     "portal_session_expired", "portal_session_required" -> "Portal authorization expired. Close and authenticate again."
     "rp_app_association_unavailable" -> "Passkey app association is not configured. Contact a developer."
     "authentication_rate_limited" -> "Too many attempts. Wait five minutes before trying again."
+    "passkey_interrupted" -> "Passkey request was interrupted. Try again."
+    "passkey_provider_unavailable" -> "Passkeys aren't available on this device. Update Google Play services and try again."
+    "passkey_not_allowed" -> "The security key or passkey didn't return a developer credential. Use a key registered to an active developer account."
+    "passkey_failed" -> "The security key or passkey request failed. Try again or use another key."
+    "passkey_service_unavailable" -> "Passkey verification is unavailable. Retry when connected."
+    "developer_required" -> "This credential isn't registered to an active developer account."
     else -> "Developer service unavailable or device application failed. Retry when connected."
 }
 
