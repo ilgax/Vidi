@@ -248,7 +248,12 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	}
 	derivedManagement := managementStatus(now, lastManagement, enrolledAt)
 	derivedDNS := dnsStatus(now, lastDNS, protection, dnsResumedAt)
-	lock := normalizeDesiredLock(now, lockedUntil, lockMessage, lockImageURL, lockRevision)
+	branding, brandingErr := teacherBrandingForDevice(r.Context(), deviceID)
+	if brandingErr != nil {
+		// Branding is cosmetic; the heartbeat continues with the app's defaults.
+		slog.Warn("checkin: teacher branding unavailable", "device_id", deviceID, "err", brandingErr)
+	}
+	lock := normalizeDesiredLock(now, lockedUntil, lockMessage, withDefaultLockImage(lockImageURL, branding), lockRevision)
 	pendingScreenTime, pendingErr := PendingScreenTimeRequest(r.Context(), deviceID, now)
 	if pendingErr != nil {
 		// A heartbeat remains usable for old clients if the optional screen-time
@@ -269,6 +274,10 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		"lock":               lock,
 		"dev_portal_blocked": devPortalBlocked,
 		"server_time":        now.UTC().Format(time.RFC3339Nano),
+	}
+	if brandingErr == nil {
+		// Omitted on a failed read so clients keep the branding they last applied.
+		data["branding"] = branding
 	}
 	if len(req.LocalLockOverrides) > 0 {
 		data["local_lock_override_ack"] = localOverrideAck

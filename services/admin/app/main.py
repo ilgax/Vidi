@@ -34,6 +34,7 @@ from app.routers import (
     dev_transfers,
     passkey,
     teacher_activity,
+    teacher_branding,
     teacher_dns,
     teacher_domain_icons,
     teacher_lock_image,
@@ -274,6 +275,7 @@ app.include_router(teacher_media.router)
 app.include_router(teacher_domain_icons.router)
 app.include_router(teacher_schedules.router)
 app.include_router(teacher_lock_image.router)
+app.include_router(teacher_branding.router)
 
 
 @app.get("/api/health", response_model=DataResponse[dict], tags=["health"])
