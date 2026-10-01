@@ -374,7 +374,7 @@ func operationChildren(r *http.Request, operations []deviceOperation) ([]deviceO
   AND (c.purpose<>'ios:DeviceLock' OR c.command_uuid=(
    SELECT latest.command_uuid FROM mdm_commands latest JOIN device_operation_commands linked ON linked.command_uuid=latest.command_uuid
    WHERE linked.operation_id=x.operation_id AND latest.purpose='ios:DeviceLock'
-   ORDER BY (latest.state='acknowledged') DESC,latest.created_at DESC,latest.command_uuid DESC LIMIT 1))
+   ORDER BY (latest.state='acknowledged') DESC,CASE WHEN latest.state='acknowledged' THEN latest.created_at END ASC,latest.created_at DESC,latest.command_uuid DESC LIMIT 1))
   ORDER BY x.operation_id,c.created_at`, ids)
 	if err != nil {
 		return nil, err

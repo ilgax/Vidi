@@ -35,8 +35,12 @@ database clock for command ordering, ACK delay and expiry:
 
 `StartProfileIntegrityRefresh` starts the lock reconciliation owner alongside
 the existing inventory/profile worker. Locks have a one-second fleet scan,
-including a startup pass and at most eight concurrent device attempts;
-inventory/profile timing remains unchanged. There is
+including a startup pass and a bounded number of concurrent device attempts:
+a quarter of Core's database pool (`CORE_DB_MAX_CONNS`, default 12, so three
+workers), capped at eight. Each attempt can hold a pooled connection across
+NanoMDM enqueue/APNs, and each final handoff holds another, so the bound keeps
+reassertion from starving API requests. Raise `CORE_DB_MAX_CONNS` for large
+concurrently locked fleets; inventory/profile timing remains unchanged. There is
 no per-lock timer or dashboard polling dependency. The successful target is
 roughly five to six seconds from the server recording an ACK to re-enqueue,
 subject to worker/transport load. A lost webhook is recovered from NanoMDM's
@@ -57,13 +61,19 @@ write**, after its service/webhook chain. The private, Basic-authenticated
 `/api/mdm/secure-lock/delivery` endpoint checks the exact UUID, current revision,
 unexpired intent, eligibility, enrollment and unresolved command state. Core
 holds device, student and command row locks while NanoMDM keeps the authorization
-response open. NanoMDM writes and flushes the small native command response with
-a one-second write deadline, within an eight-second permit and a one-second
-expiry margin, then closes the permit. Unlock/replacement cannot commit between
+response open. The permit is a duration (`valid_for_ms`, at most eight seconds and
+never beyond `locked_until`) measured on the database clock. NanoMDM anchors it
+to its own monotonic clock at the moment it asked, so wall-clock skew between
+hosts cannot extend or prematurely void it. NanoMDM writes and flushes the small
+native command response with a one-second write deadline and a one-second expiry
+margin, then closes the permit. Unlock/replacement cannot commit between
 authorization and this handoff. Unavailable authorization fails closed.
 
 A stale queue head gets an empty MDM response and is cancelled through the narrow
-`vidi_cancel_lock_command` capability. Background reconciliation also retires
+`vidi_cancel_lock_command` capability; its Core row ends as `lock_intent_ended`.
+If that cancellation cannot be applied, Core answers 503 and NanoMDM fails the
+check-in visibly instead of silently leaving a stale head that would block every
+later command for the device. Background reconciliation also retires
 stale pending work. A delayed APNs wakeup never grants permission to deliver a
 stale command. Commands already handed to the device transport cannot be
 recalled from the network or iPad.
@@ -77,7 +87,16 @@ than silently adopting its lock in a new enrollment.
 
 The internal iOS `/internal/device/{id}/lock` endpoint now acts as a nudge for
 existing desired state, like Android's existing nudge. With no active desired
-lock it returns success without creating an unrevisioned one-shot command.
+lock it returns success without creating an unrevisioned one-shot command. Core
+no longer has any direct iOS DeviceLock enqueue path. The `ios_secure_lock`
+migration and background reconciliation retire any unrevisioned DeviceLock rows
+left by the previous one-shot endpoint in both stores.
+
+Retiring a command because its lock ended (unlock, expiry, replacement,
+unenrollment) records `lock_intent_ended`. That is a cancellation, not an MDM
+pipeline failure: it is excluded from `mdm_pipeline_failure` incident evidence,
+so routine class unlocks do not open fleet incidents. Device-reported DeviceLock
+errors remain incident evidence.
 
 ## Failure recovery and bounded storage
 
@@ -90,7 +109,10 @@ and reads the same durable desired state and ledger. Recovery never overrides
 unlock, expiry or enrollment/revision changes.
 
 Core and NanoMDM each retain a 16-result diagnostic window plus the latest
-command during active repetition, along with unresolved work. DeviceLock terminal
+command during active repetition, along with unresolved work. Core additionally
+keeps one evidence command (the first acknowledgement, otherwise the newest
+result) for every lock revision whose operation is still retained, so earlier
+lock operations keep their delivery proof after later locks repeat. DeviceLock terminal
 results remain recoverable even if NanoMDM's `delete=1` storage option is
 enabled. Successful repetitions therefore have bounded history in both stores; an offline command does not create any
 additional rows. Cancelled stale queue entries/results are removed. Other MDM
@@ -98,8 +120,21 @@ command retention is unaffected.
 
 Repeated commands remain children of the original teacher lock operation. The
 public operation projection returns one aggregate lock child, preferring the
-latest successful ACK when present, without exposing UUIDs or repetition history.
+first successful ACK of the revision when present, without exposing UUIDs or
+repetition history. Because that child is stable, later repetitions do not bump
+the operation version or emit `vidi_device_operation` notifications; dashboards
+are notified only until the first acknowledgement.
 An ACK is OS acknowledgement evidence, not verification of an unbypassable lock.
+
+## APNs volume
+
+Each reassertion enqueues a command and sends one MDM APNs push, roughly one push
+every five to six seconds per locked, responsive iPad (about 500 over a
+45-minute lock). Apple may coalesce or throttle frequent pushes to the same
+device, which would lengthen the effective interval rather than break
+enforcement: the unresolved command keeps its UUID and retries at bounded
+backoff. Measure the real cadence on physical iPads before relying on the
+five-second figure, and watch APNs error rates during rollout.
 
 ## Deployment and validation
 

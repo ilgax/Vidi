@@ -158,7 +158,8 @@ func testPersistentIOSSecureLock(t *testing.T, pool *pgxpool.Pool, student, teac
 			c, err = lookupCommandByUUID(ctx, next.String())
 			require.NoError(t, err)
 		}
-		require.LessOrEqual(t, count(t, `SELECT count(*) FROM mdm_commands WHERE device_id=$1 AND purpose='ios:DeviceLock'`, id), 17)
+		// 16-result window, the revision's first-ACK evidence, and one outstanding command.
+		require.LessOrEqual(t, count(t, `SELECT count(*) FROM mdm_commands WHERE device_id=$1 AND purpose='ios:DeviceLock'`, id), 18)
 		require.NoError(t, nano.writer.QueryRow(ctx, `SELECT count(*) FROM commands c JOIN enrollment_queue q ON q.command_uuid=c.command_uuid WHERE q.id=$1`, id.String()).Scan(&queued))
 		require.LessOrEqual(t, queued, 17)
 		require.Equal(t, 1, count(t, `SELECT count(*) FROM device_operations WHERE device_id=$1 AND kind='lock'`, id))
@@ -408,10 +409,12 @@ func testPersistentIOSSecureLock(t *testing.T, pool *pgxpool.Pool, student, teac
 		require.NoError(t, e)
 		require.Equal(t, 200, response.StatusCode)
 		var permit struct {
-			Until time.Time `json:"valid_until"`
+			ValidForMS *int64 `json:"valid_for_ms"`
 		}
 		require.NoError(t, json.NewDecoder(response.Body).Decode(&permit))
-		require.True(t, permit.Until.After(time.Now()))
+		require.NotNil(t, permit.ValidForMS, "permit must be relative to the database clock")
+		require.Greater(t, *permit.ValidForMS, int64(1000))
+		require.LessOrEqual(t, *permit.ValidForMS, int64(8000))
 		finished := make(chan error, 1)
 		go func() {
 			_, e := pool.Exec(ctx, `UPDATE devices SET locked_until=NULL,lock_revision=lock_revision+1 WHERE id=$1`, id)
@@ -453,5 +456,125 @@ func testPersistentIOSSecureLock(t *testing.T, pool *pgxpool.Pool, student, teac
 		next, e := prepareIOSLockCommand(ctx, id)
 		require.NoError(t, e)
 		require.Equal(t, uuid.Nil, next)
+	})
+
+	t.Run("retired locks are cancellations not pipeline incidents", func(t *testing.T) {
+		retired := newDevice(t)
+		c := lock(t, retired)
+		require.Equal(t, 200, call("POST", "/devices/"+retired.String()+"/unlock", "", teacher).Code)
+		ready(t, c)
+		require.NoError(t, retireStaleIOSLocks(ctx))
+		current, e := lookupCommandByUUID(ctx, c.CommandUUID.String())
+		require.NoError(t, e)
+		require.Equal(t, CommandStateFailed, current.State)
+		// Positive control: a real device error remains incident evidence.
+		broken := newDevice(t)
+		ack(t, lock(t, broken), "Error")
+		require.NoError(t, ReconcileSystemIncidents(ctx))
+		member := func(device uuid.UUID) int {
+			return count(t, `SELECT count(*) FROM incident_affected a JOIN incidents i ON i.id=a.incident_id
+ WHERE a.device_id=$1 AND a.recovered_at IS NULL AND i.type='mdm_pipeline_failure' AND i.details->>'request_type'='DeviceLock'`, device)
+		}
+		require.Equal(t, 1, member(broken))
+		require.Zero(t, member(retired))
+	})
+
+	t.Run("history trim keeps acknowledgement evidence for every retained revision", func(t *testing.T) {
+		id := newDevice(t)
+		first := lock(t, id)
+		ack(t, first, "Acknowledged")
+		repeat := func(c mdmCommandRow, n int) mdmCommandRow {
+			for range n {
+				ready(t, c)
+				next, e := prepareIOSLockCommand(ctx, id)
+				require.NoError(t, e)
+				require.NotEqual(t, uuid.Nil, next)
+				c, e = lookupCommandByUUID(ctx, next.String())
+				require.NoError(t, e)
+				ack(t, c, "Acknowledged")
+			}
+			return c
+		}
+		repeat(first, 3)
+		second := lock(t, id)
+		ack(t, second, "Acknowledged")
+		repeat(second, 20)
+		// The first acknowledgement of each revision is the stable public child.
+		for _, c := range []mdmCommandRow{first, second} {
+			require.Equal(t, 1, count(t, `SELECT count(*) FROM mdm_commands WHERE command_uuid=$1 AND state='acknowledged'`, c.CommandUUID), "revision %d lost its evidence", c.DesiredRevision)
+		}
+		// 16-result window plus one evidence row per retained revision and the newest attempt.
+		require.LessOrEqual(t, count(t, `SELECT count(*) FROM mdm_commands WHERE device_id=$1 AND purpose='ios:DeviceLock'`, id), 19)
+		page := call("GET", "/devices/"+id.String()+"/operations", "", teacher)
+		require.Equal(t, 200, page.Code, page.Body.String())
+		// Both the superseded and the current lock keep their device ACK child.
+		require.Equal(t, 2, strings.Count(page.Body.String(), `{"kind":"DeviceLock","state":"responded_without_verification","evidence":"os_acknowledgement"}`), page.Body.String())
+	})
+
+	t.Run("repeat acknowledgements do not renotify the operation", func(t *testing.T) {
+		id := newDevice(t)
+		c := lock(t, id)
+		version := func() int {
+			return count(t, `SELECT version FROM device_operations WHERE device_id=$1 AND kind='lock' AND lock_revision=$2`, id, c.DesiredRevision)
+		}
+		ack(t, c, "Acknowledged")
+		ready(t, c)
+		settled := version()
+		for range 3 {
+			next, e := prepareIOSLockCommand(ctx, id)
+			require.NoError(t, e)
+			require.NoError(t, dispatchIOSLockCommand(ctx, next))
+			c, e = lookupCommandByUUID(ctx, next.String())
+			require.NoError(t, e)
+			ack(t, c, "Acknowledged")
+			ready(t, c)
+		}
+		require.Equal(t, settled, version())
+	})
+
+	t.Run("unrevisioned legacy DeviceLock is retired in both stores", func(t *testing.T) {
+		id := newDevice(t)
+		legacy := uuid.New()
+		body := string(replaceCommandUUID(DeviceLockCommandPlist("", ""), legacy.String()))
+		_, err = pool.Exec(ctx, `INSERT INTO mdm_commands(id,device_id,enrollment_id,command_uuid,request_type,purpose,plist,state)
+ VALUES(gen_random_uuid(),$1,$2,$3,'DeviceLock','ios:DeviceLock',$4,'pending')`, id, id.String(), legacy, body)
+		require.NoError(t, err)
+		_, err = nano.writer.Exec(ctx, `INSERT INTO commands(command_uuid,request_type,command) VALUES($1,'DeviceLock',$2)`, legacy.String(), body)
+		require.NoError(t, err)
+		_, err = nano.writer.Exec(ctx, `INSERT INTO enrollment_queue(id,command_uuid) VALUES($1,$2)`, id.String(), legacy.String())
+		require.NoError(t, err)
+		// Final handoff discovers it first: queue head and Core row both end.
+		request, _ := http.NewRequest("POST", deliveryGate.URL, strings.NewReader(fmt.Sprintf(`{"command_uuid":"%s","enrollment_id":"%s"}`, legacy, id)))
+		request.SetBasicAuth("nanomdm", nanomdmWebhookKey)
+		response, e := http.DefaultClient.Do(request)
+		require.NoError(t, e)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, http.StatusGone, response.StatusCode)
+		var queued int
+		require.NoError(t, nano.writer.QueryRow(ctx, `SELECT count(*) FROM enrollment_queue WHERE id=$1`, id.String()).Scan(&queued))
+		require.Zero(t, queued)
+		require.Equal(t, 1, count(t, `SELECT count(*) FROM mdm_commands WHERE command_uuid=$1 AND state='failed' AND error_message=$2`, legacy, iosLockIntentEnded))
+		// Background retirement also covers rows that never reach a check-in.
+		other := uuid.New()
+		_, err = pool.Exec(ctx, `INSERT INTO mdm_commands(id,device_id,enrollment_id,command_uuid,request_type,purpose,plist,state)
+ VALUES(gen_random_uuid(),$1,$2,$3,'DeviceLock','ios:DeviceLock','legacy','pending')`, id, id.String(), other)
+		require.NoError(t, err)
+		require.NoError(t, retireStaleIOSLocks(ctx))
+		require.Equal(t, 1, count(t, `SELECT count(*) FROM mdm_commands WHERE command_uuid=$1 AND state='failed'`, other))
+	})
+
+	t.Run("stale handoff fails visibly when cancellation is unavailable", func(t *testing.T) {
+		id := newDevice(t)
+		c := lock(t, id)
+		require.Equal(t, 200, call("POST", "/devices/"+id.String()+"/unlock", "", teacher).Code)
+		prior := db.NanoMDMPool
+		db.NanoMDMPool = nil
+		request, _ := http.NewRequest("POST", deliveryGate.URL, strings.NewReader(fmt.Sprintf(`{"command_uuid":"%s","enrollment_id":"%s"}`, c.CommandUUID, id)))
+		request.SetBasicAuth("nanomdm", nanomdmWebhookKey)
+		response, e := http.DefaultClient.Do(request)
+		db.NanoMDMPool = prior
+		require.NoError(t, e)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
 	})
 }

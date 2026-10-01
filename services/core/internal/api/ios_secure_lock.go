@@ -20,6 +20,16 @@ import (
 
 const iosLockReassertDelay = 5 * time.Second
 
+// iosLockIntentEnded marks a DeviceLock retired because its desired lock ended
+// (unlock, expiry, replacement, unenrollment). It is cancellation, not an MDM
+// pipeline failure, so incident evidence excludes it.
+const iosLockIntentEnded = "lock_intent_ended"
+
+// The public lock child and history retention share one preference: the first
+// device acknowledgement of a revision is stable evidence, otherwise the newest
+// attempt. Later repetitions therefore never change the teacher projection.
+const iosLockEvidenceOrder = `(state='acknowledged') DESC,CASE WHEN state='acknowledged' THEN created_at END ASC,created_at DESC,command_uuid DESC`
+
 // The existing command ledger is the durable schedule. An unresolved command
 // owns its revision until a device result completes it; APNs never completes it.
 // These predicates are shared by preparation, transport and final OS handoff.
@@ -88,10 +98,15 @@ func prepareIOSLockCommand(ctx context.Context, device uuid.UUID) (uuid.UUID, er
 		}
 		// Successful repetitions are deliberately private children of the one
 		// teacher operation. Retain a bounded diagnostic window, not an endless
-		// command archive. Never delete unresolved or the latest command.
+		// command archive. Never delete unresolved or the latest command, nor the
+		// evidence command of any revision whose lock operation is still retained.
 		_, err = tx.Exec(ctx, `DELETE FROM mdm_commands WHERE command_uuid IN (
  SELECT command_uuid FROM mdm_commands WHERE device_id=$1 AND purpose='ios:DeviceLock'
- AND state IN ('acknowledged','failed') ORDER BY created_at DESC,command_uuid DESC OFFSET 16)`, device)
+ AND state IN ('acknowledged','failed') ORDER BY created_at DESC,command_uuid DESC OFFSET 16)
+ AND command_uuid NOT IN (SELECT DISTINCT ON (desired_revision) command_uuid FROM mdm_commands c
+ WHERE device_id=$1 AND purpose='ios:DeviceLock' AND state IN ('acknowledged','failed')
+ AND EXISTS(SELECT 1 FROM device_operations o WHERE o.device_id=$1 AND o.kind='lock' AND o.lock_revision=c.desired_revision)
+ ORDER BY desired_revision,`+iosLockEvidenceOrder+`)`, device)
 		return err
 	})
 	return command, err
@@ -212,7 +227,7 @@ func retireObsoleteIOSLockQueue(ctx context.Context, device uuid.UUID) error {
 		if _, err = db.NanoMDMPool.Exec(ctx, `SELECT vidi_cancel_lock_command($1,$2)`, c.enrollment, c.command.String()); err != nil {
 			return err
 		}
-		if err = markCommandFailed(ctx, c.command, "lock_intent_ended"); err != nil {
+		if err = markCommandFailed(ctx, c.command, iosLockIntentEnded); err != nil {
 			return err
 		}
 	}
@@ -255,7 +270,7 @@ func reconcileIOSLocks(ctx context.Context) error {
 	// the successful ACK cadence of every other device. Per-command claims and
 	// per-device row locking still own deduplication across all server workers.
 	var group sync.WaitGroup
-	slots := make(chan struct{}, 8)
+	slots := make(chan struct{}, iosLockWorkers())
 dispatch:
 	for _, device := range devices {
 		select {
@@ -282,6 +297,17 @@ dispatch:
 	return ctx.Err()
 }
 
+// Each attempt can hold a pooled connection across NanoMDM enqueue/APNs, and
+// every final handoff holds another. Keep the fleet scan to a quarter of Core's
+// pool (at most eight) so lock reassertion never starves API requests.
+func iosLockWorkers() int {
+	workers := 8
+	if pool, ok := db.Pool.(*db.ScopedPool); ok && pool.Pool != nil {
+		workers = min(workers, max(1, int(pool.Config().MaxConns)/4))
+	}
+	return workers
+}
+
 func retireStaleIOSLocks(ctx context.Context) error {
 	if db.NanoMDMPool == nil {
 		return nil // Final delivery authorization still fails closed.
@@ -290,7 +316,7 @@ func retireStaleIOSLocks(ctx context.Context) error {
  read_dispatch_lease_until=clock_timestamp()+interval '30 seconds',read_dispatch_claim=gen_random_uuid(),
  read_dispatch_after=clock_timestamp()+interval '5 minutes'
  WHERE c.command_uuid IN (SELECT c.command_uuid FROM mdm_commands c
- WHERE c.purpose='ios:DeviceLock' AND c.desired_revision>0 AND c.state IN ('queued','pending','not_now')
+ WHERE c.purpose='ios:DeviceLock' AND c.state IN ('queued','pending','not_now')
  AND c.read_dispatch_after<=clock_timestamp() AND (c.read_dispatch_lease_until IS NULL OR c.read_dispatch_lease_until<clock_timestamp())
  AND NOT EXISTS(SELECT 1 FROM devices d JOIN users u ON u.id=d.student_id
  JOIN device_operations o ON o.device_id=d.id AND o.lock_revision=c.desired_revision
@@ -322,7 +348,7 @@ func retireStaleIOSLocks(ctx context.Context) error {
 		if _, err = db.NanoMDMPool.Exec(ctx, `SELECT vidi_cancel_lock_command($1,$2)`, c.enrollment, c.command.String()); err != nil {
 			return err
 		}
-		if err = markCommandFailed(ctx, c.command, "lock_intent_ended"); err != nil {
+		if err = markCommandFailed(ctx, c.command, iosLockIntentEnded); err != nil {
 			return err
 		}
 	}
@@ -374,7 +400,7 @@ func HandleIOSLockDelivery(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	written := false
 	err := withDBTransaction(ctx, func(tx sqlExecutor) error {
-		var until time.Time
+		var validFor int64
 		var student uuid.UUID
 		// Ownership/lifecycle writers lock students before their devices. Follow
 		// that order here rather than deadlocking a transfer halfway through
@@ -384,19 +410,33 @@ func HandleIOSLockDelivery(w http.ResponseWriter, r *http.Request) {
  WHERE c.command_uuid=$1 AND c.enrollment_id=$2 AND c.purpose='ios:DeviceLock'
  FOR SHARE OF u`, request.Command, request.Enrollment).Scan(&student)
 		if err == nil {
-			err = tx.QueryRow(ctx, `SELECT LEAST(d.locked_until,clock_timestamp()+interval '8 seconds')
+			// The permit is a duration measured on the database clock, so a
+			// NanoMDM host with a skewed wall clock cannot misjudge its expiry.
+			err = tx.QueryRow(ctx, `SELECT GREATEST(0,floor(EXTRACT(EPOCH FROM LEAST(d.locked_until,clock_timestamp()+interval '8 seconds')-clock_timestamp())*1000))::bigint
  FROM mdm_commands c JOIN devices d ON d.id=c.device_id JOIN users u ON u.id=d.student_id
  JOIN device_operations o ON o.device_id=d.id AND o.lock_revision=c.desired_revision
  WHERE c.command_uuid=$1 AND c.enrollment_id=$2 AND d.student_id=$3 AND c.purpose='ios:DeviceLock'
  AND c.request_type='DeviceLock' AND c.state IN ('queued','pending','not_now') AND `+iosLockCurrentSQL+`
- FOR SHARE OF d,c`, request.Command, request.Enrollment, student).Scan(&until)
+ FOR SHARE OF d,c`, request.Command, request.Enrollment, student).Scan(&validFor)
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			// Retire a stale NanoMDM queue head on the very check-in that
 			// discovers it. A replacement lock need not wait for the retired
-			// command's offline retry backoff before becoming reachable.
-			if db.NanoMDMPool != nil {
-				_, _ = db.NanoMDMPool.Exec(ctx, `SELECT vidi_cancel_lock_command($1,$2)`, request.Enrollment, request.Command.String())
+			// command's offline retry backoff before becoming reachable. If the
+			// cancellation cannot be applied, fail visibly rather than answering
+			// an empty response that leaves the stale head blocking the queue.
+			if db.NanoMDMPool == nil {
+				return fmt.Errorf("lock delivery storage unavailable")
+			}
+			if _, err = db.NanoMDMPool.Exec(ctx, `SELECT vidi_cancel_lock_command($1,$2)`, request.Enrollment, request.Command.String()); err != nil {
+				slog.Error("iOS Secure Lock stale handoff cancellation failed", "command_uuid", request.Command, "err", err)
+				return err
+			}
+			// Unrevisioned or superseded Core rows end with the queue entry.
+			if _, err = tx.Exec(ctx, `UPDATE mdm_commands SET state='failed',error_message=$3,completed_at=now()
+ WHERE command_uuid=$1 AND enrollment_id=$2 AND purpose='ios:DeviceLock' AND state IN ('queued','pending','not_now')`,
+				request.Command, request.Enrollment, iosLockIntentEnded); err != nil {
+				return err
 			}
 			w.WriteHeader(http.StatusGone)
 			written = true
@@ -407,13 +447,13 @@ func HandleIOSLockDelivery(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		written = true
-		if err = json.NewEncoder(w).Encode(map[string]any{"valid_until": until}); err != nil {
+		if err = json.NewEncoder(w).Encode(map[string]any{"valid_for_ms": validFor}); err != nil {
 			return err
 		}
 		if err = http.NewResponseController(w).Flush(); err != nil {
 			return err
 		}
-		timer := time.NewTimer(time.Until(until))
+		timer := time.NewTimer(time.Duration(validFor) * time.Millisecond)
 		defer timer.Stop()
 		select {
 		case <-ctx.Done():

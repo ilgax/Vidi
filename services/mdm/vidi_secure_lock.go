@@ -38,6 +38,9 @@ func vidiWriteSecureLockResponse(w http.ResponseWriter, r *http.Request, enrollm
 	}
 	req.SetBasicAuth("nanomdm", key)
 	req.Header.Set("Content-Type", "application/json")
+	// The permit is relative to Core's database clock. Anchor it to this host's
+	// monotonic clock before asking, so wall-clock skew cannot extend it.
+	requested := time.Now()
 	response, err := vidiSecureLockHTTP.Do(req)
 	if err != nil {
 		http.Error(w, "lock authorization unavailable", http.StatusServiceUnavailable)
@@ -50,14 +53,14 @@ func vidiWriteSecureLockResponse(w http.ResponseWriter, r *http.Request, enrollm
 		return true
 	}
 	var permit struct {
-		Until time.Time `json:"valid_until"`
+		ValidForMS *int64 `json:"valid_for_ms"`
 	}
-	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&permit) != nil {
+	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&permit) != nil || permit.ValidForMS == nil {
 		http.Error(w, "lock authorization unavailable", http.StatusServiceUnavailable)
 		return true
 	}
 	deadline := time.Now().Add(time.Second)
-	if limit := permit.Until.Add(-time.Second); limit.Before(deadline) {
+	if limit := requested.Add(time.Duration(*permit.ValidForMS)*time.Millisecond - time.Second); limit.Before(deadline) {
 		deadline = limit
 	}
 	controller := http.NewResponseController(w)

@@ -26,11 +26,15 @@ func TestVidiSecureLockFinalHandoff(t *testing.T) {
 		want        int
 		wantCommand bool
 	}{
-		{"active", 200, fmt.Sprintf(`{"valid_until":%q}`, time.Now().Add(time.Minute).Format(time.RFC3339Nano)), 200, true},
+		{"active", 200, `{"valid_for_ms":60000}`, 200, true},
 		{"stale", 410, "", 200, false},
 		{"unavailable", 503, "", 503, false},
 		{"malformed permit", 200, `{}`, 503, false},
-		{"expired", 200, fmt.Sprintf(`{"valid_until":%q}`, time.Now().Add(-time.Second).Format(time.RFC3339Nano)), 503, false},
+		{"expired", 200, `{"valid_for_ms":0}`, 503, false},
+		// The one-second margin is measured from the request on this host's
+		// monotonic clock; no absolute timestamp crosses hosts.
+		{"inside safety margin", 200, `{"valid_for_ms":900}`, 503, false},
+		{"legacy absolute permit", 200, fmt.Sprintf(`{"valid_until":%q}`, time.Now().Add(time.Minute).Format(time.RFC3339Nano)), 503, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			released := make(chan struct{}, 1)
