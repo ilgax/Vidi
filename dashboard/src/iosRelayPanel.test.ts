@@ -4,7 +4,9 @@ import {createI18n} from 'vue-i18n'
 import {describe, it, expect, vi, beforeEach} from 'vitest'
 import IOSRelayPanel from './components/IOSRelayPanel.vue'
 vi.mock('./api', () => ({default: {get: vi.fn(), put: vi.fn()}}))
+vi.mock('./composables/useDeviceOperations', () => ({submitDeviceOperation: vi.fn()}))
 import api from './api'
+import {submitDeviceOperation} from './composables/useDeviceOperations'
 const config = {fleet_enabled: false, endpoint: 'https://relay.vidi.ilgax.dev/.well-known/masque/udp/{target_host}/{target_port}/', additional_excluded_domains: []}
 beforeEach(() => {vi.clearAllMocks(); vi.mocked(api.get).mockImplementation(async path => ({data: {data: path.endsWith('network-activity') ? {source: 'unavailable', buckets: [], truncated: false} : path.endsWith('config') ? config : {desired: {mode: 'weaker', override: 'inherit'}, profile_state: 'missing', authentication: 'storage_key_unavailable', health: 'storage_key_unavailable', last_authenticated_at: null}}}))})
 function mountPanel() {return mount(IOSRelayPanel, {props: {deviceId: 'fixture'}, global: {plugins: [createI18n({legacy: false, locale: 'en'})]}})}
@@ -65,5 +67,38 @@ describe('Relay internal device panel', () => {
     expect(panel.text()).toContain('Relay encrypted storage unavailable')
     expect((panel.get('select').element as HTMLSelectElement).value).toBe('inherit')
     expect(panel.text()).toContain('Global Relay configuration')
+  })
+  it('asks the iPad for its profiles on Refresh and re-reads as it answers', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(submitDeviceOperation).mockResolvedValue({} as never)
+      const panel = mountPanel(); await flushPromises()
+      vi.mocked(api.get).mockClear()
+      await panel.get('button').trigger('click'); await flushPromises()
+      expect(submitDeviceOperation).toHaveBeenCalledWith('fixture', 'ios_status', '/teacher/devices/fixture/ios/refresh')
+      expect(panel.text()).toContain('Asked the iPad for its installed profiles')
+      expect(api.get).toHaveBeenCalledWith('/teacher/devices/fixture/relay')
+      const reads = () => vi.mocked(api.get).mock.calls.filter(([path]) => path === '/teacher/devices/fixture/relay').length
+      expect(reads()).toBe(1)
+      await vi.advanceTimersByTimeAsync(10_000); expect(reads()).toBe(2)
+      await vi.advanceTimersByTimeAsync(60_000); expect(reads()).toBe(4)
+      panel.unmount()
+      await vi.advanceTimersByTimeAsync(60_000); expect(reads()).toBe(4)
+    } finally { vi.useRealTimers() }
+  })
+  it('still re-reads and says so when the iPad cannot be asked', async () => {
+    vi.mocked(submitDeviceOperation).mockRejectedValue(new Error('offline'))
+    const panel = mountPanel(); await flushPromises()
+    vi.mocked(api.get).mockClear()
+    await panel.get('button').trigger('click'); await flushPromises()
+    expect(panel.text()).toContain('Could not ask the iPad for an update')
+    expect(api.get).toHaveBeenCalledWith('/teacher/devices/fixture/relay')
+  })
+  it('explains how to turn Relay on and does not repeat the disabled state', async () => {
+    vi.mocked(api.get).mockImplementation(async path => ({data: {data: path.endsWith('network-activity') ? {source: 'unavailable', buckets: [], truncated: false} : path.endsWith('config') ? config : {desired: {mode: 'disabled_by_fleet', override: 'inherit'}, profile_state: 'unknown', authentication: 'dedicated_pkcs12', health: 'disabled_by_fleet', last_authenticated_at: null}}}))
+    const panel = mountPanel(); await flushPromises()
+    expect(panel.text().split('Disabled by global Relay setting').length - 1).toBe(1)
+    expect(panel.text()).toContain('Waiting for the iPad to report its profiles')
+    expect(panel.text()).toContain('choose Enabled below and save')
   })
 })
