@@ -9,7 +9,7 @@ const turkishLocale = readFileSync(new URL('./i18n/locales/tr.json', import.meta
 
 describe('retained internal device inspection contract', () => {
   it('uses date-only enrollment and minute-only device timestamps', () => {
-    expect(deviceSource).toContain('formatDeviceDate(device.enrolled_at)')
+    expect(deviceSource).toContain('formatDeviceDate(device.enrolled_at, locale)')
     expect(deviceSource).toContain('fmtRelative(lastCheckinTimestamp(device))')
     expect(deviceSource).toContain('fmtRelative(device.protection_health_reported_at)')
     expect(deviceSource).toContain('formatDeviceLogTime(l.queried_at)')

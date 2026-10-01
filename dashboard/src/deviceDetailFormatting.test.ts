@@ -3,6 +3,7 @@ import {
   formatDeviceDate,
   formatDeviceDateTime,
   formatDeviceLogTime,
+  formatDeviceShortDate,
   formatDeviceTime,
   formatRelativeTime,
 } from './deviceDetailFormatting'
@@ -15,6 +16,17 @@ describe('device detail timestamp formatting', () => {
 
     expect(formatted).not.toContain(':')
     expect(formatted).not.toContain('42')
+  })
+
+  it('spells out the month in long-form dates', () => {
+    expect(formatDeviceDate('2026-09-14T12:00:00Z')).toBe('14 September 2026')
+    expect(formatDeviceDate('2026-09-14T12:00:00Z', 'en')).toBe('14 September 2026')
+    expect(formatDeviceDate('2026-09-14T12:00:00Z', 'tr')).toBe('14 Eylül 2026')
+  })
+
+  it('formats compact dates as dd/mm/yyyy', () => {
+    expect(formatDeviceShortDate('2026-09-04T12:00:00Z')).toBe('04/09/2026')
+    expect(formatDeviceDateTime('2026-09-04T12:00:00Z')).toMatch(/^04\/09\/2026 \d{2}:\d{2}$/)
   })
 
   it('formats device times without seconds', () => {

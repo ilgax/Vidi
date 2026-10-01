@@ -19,26 +19,28 @@
       {{ t('device_ia.explanations.' + status.classification) }}
     </p>
     <p v-else class="text-sm" role="status">{{ t('device_ia.unverified') }}</p>
-    <dl v-if="status" class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-      <div
-        v-for="check in status.checks"
-        :key="check.name"
-        class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-100 p-3 dark:border-slate-800"
-      >
-        <dt class="text-sm">{{ t('device_ia.checks.' + check.name) }}</dt>
-        <dd
-          :class="
-            check.state === 'active'
-              ? 'badge-green'
-              : check.state === 'needs_attention'
-                ? 'badge-red'
-                : 'badge-gray'
-          "
+    <ul v-if="status" class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <li v-for="check in status.checks" :key="check.name">
+        <RouterLink
+          :to="checkLocation(check.name)"
+          :data-testid="'protection-check-' + check.name"
+          class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-100 p-3 transition-colors hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-600"
         >
-          {{ t('device_ia.states.' + check.state) }}
-        </dd>
-      </div>
-    </dl>
+          <span class="text-sm">{{ t('device_ia.checks.' + check.name) }}</span>
+          <span
+            :class="
+              check.state === 'active'
+                ? 'badge-green'
+                : check.state === 'needs_attention'
+                  ? 'badge-red'
+                  : 'badge-gray'
+            "
+          >
+            {{ t('device_ia.states.' + check.state) }}
+          </span>
+        </RouterLink>
+      </li>
+    </ul>
     <RouterLink
       v-if="compact"
       class="text-action"
@@ -89,6 +91,7 @@ import DeviceOperationStatus from './DeviceOperationStatus.vue'
 import type { Device, TeacherProtection } from '../teacherDevice'
 import VpnRecoveryPanel from './VpnRecoveryPanel.vue'
 import DnsRetryPanel from './DnsRetryPanel.vue'
+import { protectionCheckLocation } from '../activityNavigation'
 const props = defineProps<{
   device: Device
   status: TeacherProtection | null
@@ -98,6 +101,8 @@ const props = defineProps<{
 const emit = defineEmits<{ retry: [] }>(),
   { t } = useI18n(),
   error = ref(false)
+const checkLocation = (name: TeacherProtection['checks'][number]['name']) =>
+  protectionCheckLocation(name, props.device.id)
 async function repair() {
   error.value = false
   try {
