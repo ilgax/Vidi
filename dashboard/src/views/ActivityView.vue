@@ -48,7 +48,7 @@
         ><span class="field-label">{{ t('activity.device') }}</span
         ><select
           class="input w-full"
-          :value="deviceId"
+          :value="scopedDeviceId"
           @change="setScope('device_id', $event)"
         >
           <option value="">{{ t('activity.all_devices') }}</option>
@@ -124,7 +124,7 @@
         <DeviceScreenTimePanel
           v-if="selectedDevice?.platform === 'android'"
           :key="scopeKey"
-          :device-id="deviceId"
+          :device-id="scopedDeviceId"
           :history="
             queryValue(route.query.window) === 'today' &&
             !route.query.from &&
@@ -137,12 +137,6 @@
                 }
           "
         />
-        <p
-          v-if="selectedDevice?.platform === 'ios'"
-          class="card text-sm text-slate-500"
-        >
-          {{ t('activity.screen_android') }}
-        </p>
       </template>
       <MediaActivityPanel
         v-else-if="section === 'media'"
@@ -150,7 +144,7 @@
         global-scope
         :group-id="groupId || undefined"
         :student-id="studentId || undefined"
-        :device-id="deviceId || undefined"
+        :device-id="scopedDeviceId || undefined"
         :since="range.since"
         :until="range.until"
         :device-names="deviceNames"
@@ -261,8 +255,20 @@ const tabs = computed(() =>
 const deviceId = computed(() => queryValue(route.query.device_id)),
   studentId = computed(() => queryValue(route.query.student_id)),
   groupId = computed(() => queryValue(route.query.group_id))
+// iOS reports neither screen time nor media playback, so those tabs offer
+// only Android devices; an iOS selection reads as all devices there and is
+// kept in the URL for the other tabs.
+const androidOnly = computed(() =>
+  ['screen-time', 'media'].includes(section.value),
+)
+const scopedDeviceId = computed(() =>
+  androidOnly.value &&
+  devices.value.find((d) => d.id === deviceId.value)?.platform === 'ios'
+    ? ''
+    : deviceId.value,
+)
 const selectedDevice = computed(() =>
-  devices.value.find((d) => d.id === deviceId.value),
+  devices.value.find((d) => d.id === scopedDeviceId.value),
 )
 const availableStudents = computed(() =>
   groupId.value
@@ -276,6 +282,7 @@ const availableStudents = computed(() =>
 const availableDevices = computed(() =>
   devices.value.filter(
     (d) =>
+      !(androidOnly.value && d.platform === 'ios') &&
       (!studentId.value || d.student_id === studentId.value) &&
       (!groupId.value ||
         availableStudents.value.some((s) => s.id === d.student_id)),
@@ -320,7 +327,7 @@ const validRange = computed(() =>
   ),
 )
 const requestScope = computed(() => ({
-  device_id: deviceId.value || undefined,
+  device_id: scopedDeviceId.value || undefined,
   student_id: studentId.value || undefined,
   group_id: groupId.value || undefined,
   ...range.value,
@@ -330,7 +337,7 @@ const screenScope = computed<Record<string, string | undefined>>(() =>
   queryValue(route.query.from) || queryValue(route.query.to)
     ? requestScope.value
     : {
-        device_id: deviceId.value || undefined,
+        device_id: scopedDeviceId.value || undefined,
         student_id: studentId.value || undefined,
         group_id: groupId.value || undefined,
       },

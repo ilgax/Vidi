@@ -2179,7 +2179,6 @@
     "next": "Next",
     "page": "Page {page}",
     "network_notice": "Network activity can include background traffic. It does not measure app usage or screen time.",
-    "screen_android": "Screen time is available for Android devices.",
     "profile_switch": "Another device profile was used",
     "traffic": "↑ {upload} · ↓ {download} · {count} connections",
     "transfer": "Uploaded {upload} · Downloaded {download}",

@@ -130,7 +130,8 @@ Relay entry: whole-device eligible traffic with exclusions, not domain selection
 | Relay policy snapshot | Background minute refresh in a repeatable-read transaction; immutable bounded snapshots; last known good on failure; allow with explicit degradation when no snapshot/index is usable |
 | Accounting | Atomic byte deltas, periodic sampling, minute buckets, bounded nonblocking queue, replay-safe asynchronous SQL ingestion, visible loss counters |
 | Core/runtime | Developer fleet setting/exclusions and device overrides; authoritative DeviceInformation; registered desired-profile hashes; ProfileList presence; encrypted install/replace/remove; OS/identity revisions; independent removal |
-| Device Detail | EN/TR Relay state and developer controls; teacher read-only; Relay Network Activity, hourly traffic and top destinations; honest empty/infrastructure states |
+| Device Detail | Operations (developer-only) device page: EN/TR Relay state and controls, Refresh, Relay Network Activity, hourly traffic and top destinations; honest empty/infrastructure states |
+| Teacher views | No Relay panel. Activity (network summary and feed) includes Relay traffic for the teacher's own students; device protection status shows one `network` check derived from Relay health |
 | Diagnostics | Safe sampled structured events; Blackbox desired/ack/removal/auth/policy transitions; optional Operations log source |
 | Alerts v2 | Developer-facing profile/policy incidents and 6h/18h absence, suppressed while authentication is unconfigured; no short-idle alerts |
 
@@ -163,13 +164,25 @@ exclusions are rejected. Runtime endpoint configuration is deliberately restrict
 to the audited dedicated hostname/template; changing the host or protocol requires
 reviewed deployment/configuration validation, not arbitrary URL injection.
 
-APIs, all behind the existing teacher authentication/ownership middleware:
+APIs, all behind the existing teacher authentication/ownership middleware. The
+Relay-specific endpoints are developer-only (`relayDeviceAccess`); teachers get
+Relay data only through the projections below:
 
 - `GET/PUT /api/teacher/relay/config` — developer only.
-- `GET /api/teacher/devices/{id}/relay` — owner teacher or developer.
+- `GET /api/teacher/devices/{id}/relay` — developer only.
 - `PUT /api/teacher/devices/{id}/relay` — developer override only.
-- `GET /api/teacher/devices/{id}/network-activity` — owner teacher or developer;
+- `GET /api/teacher/devices/{id}/network-activity` — developer only;
   latest 24h, at most 2,000 destination-minute groups, explicit truncation flag.
+
+Teacher-visible projections:
+
+- `GET /api/teacher/devices/{id}/protection` — owner teacher; a single `network`
+  check (`active`, `checking`, `needs_attention`, `unavailable`) derived from
+  Relay health and profile state, omitted when Relay is intentionally disabled.
+  No hostnames, counters or failure reasons.
+- Admin `GET /teacher/activity/network-summary` and the Activity feed — Relay
+  traffic totals, top destinations and feed rows, limited to the teacher's
+  students by the existing activity scope.
 
 Reconciliation uses the existing queued-command store and NanoMDM pipeline, with
 transactional advisory locks shared by runtime updates and per-device decisions,

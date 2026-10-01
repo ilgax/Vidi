@@ -2179,7 +2179,6 @@
     "next": "Sonraki",
     "page": "Sayfa {page}",
     "network_notice": "Ağ etkinliği arka plan trafiğini içerebilir. Uygulama kullanımını veya ekran süresini ölçmez.",
-    "screen_android": "Ekran süresi Android cihazlarda kullanılabilir.",
     "profile_switch": "Başka bir cihaz profili kullanıldı",
     "traffic": "↑ {upload} · ↓ {download} · {count} bağlantı",
     "transfer": "Yüklenen {upload} · İndirilen {download}",
