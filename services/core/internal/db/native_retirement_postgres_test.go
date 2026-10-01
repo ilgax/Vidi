@@ -79,7 +79,7 @@ INSERT INTO ios_compliance_enrollments(device_id,generation,seed_ciphertext,seed
 			// This fixture targets native retirement's old schema. The new
 			// source-linked operation schema is exercised through real Alembic
 			// by TestDeviceOperationsMigratedSchemaProbe, not replacement tables.
-			_, err = pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS publish_schema_migrations(name text PRIMARY KEY,applied_at timestamptz DEFAULT now()); INSERT INTO publish_schema_migrations(name) VALUES('device_operations_20260922') ON CONFLICT DO NOTHING`)
+			_, err = pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS publish_schema_migrations(name text PRIMARY KEY,applied_at timestamptz DEFAULT now()); INSERT INTO publish_schema_migrations(name) VALUES('device_operations_20260922'),('ios_secure_lock_20261001') ON CONFLICT DO NOTHING`)
 			require.NoError(t, err)
 			require.NoError(t, MigrateSchema(ctx))
 			require.NoError(t, MigrateSchema(ctx))
@@ -87,7 +87,7 @@ INSERT INTO ios_compliance_enrollments(device_id,generation,seed_ciphertext,seed
 			require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM ios_native_clients").Scan(&n))
 			require.Zero(t, n)
 			require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM publish_schema_migrations").Scan(&n))
-			require.Equal(t, len(schemaMigrations)+15, n)
+			require.Equal(t, len(schemaMigrations)+16, n)
 			if existing {
 				require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM mdm_commands WHERE purpose LIKE 'ios:%' AND plist='' AND state IN ('failed','acknowledged') AND completed_at IS NOT NULL").Scan(&n))
 				require.Equal(t, 3, n)

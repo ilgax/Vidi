@@ -1309,151 +1309,17 @@ func TestSendDeviceLockCommand_Android_ContentFreeNudge(t *testing.T) {
 	)
 }
 
-func TestSendDeviceLockCommand_iOS_OK(t *testing.T) {
-	// Stand up a fake NanoMDM endpoint asserting the NanoMDM v0.9.0
-	// enqueue contract: PUT /v1/enqueue/{udid} with an XML DeviceLock
-	// command plist body.
+func TestSendDeviceLockCommand_iOSNeverEnqueuesDirectly(t *testing.T) {
+	// iOS DeviceLock must only come from revision-fenced reconciliation; a
+	// direct enqueue could survive teacher Unlock.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPut {
-			t.Errorf("expected PUT to /v1/enqueue, got %s", r.Method)
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-		if r.URL.Path != "/v1/enqueue/udid-ios" {
-			t.Errorf("unexpected enqueue path: %s", r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, want := range []string{
-			"<string>DeviceLock</string>",
-			"<key>Command</key>",
-			"<key>CommandUUID</key>",
-		} {
-			if !bytes.Contains(body, []byte(want)) {
-				t.Errorf("DeviceLock plist body missing %q: %s", want, body)
-			}
-		}
-		w.WriteHeader(http.StatusOK)
+		t.Errorf("unexpected NanoMDM request %s %s", r.Method, r.URL.Path)
 	}))
 	defer srv.Close()
-
-	// Point nanomdmApiUrl at our fake server.
 	old := nanomdmApiUrl
 	nanomdmApiUrl = srv.URL
 	defer func() { nanomdmApiUrl = old }()
-	oldPool := db.Pool
-	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if strings.Contains(sql, "SELECT EXISTS") {
-				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*bool) = false
-					return nil
-				}}
-			}
-			return &MockRow{}
-		},
-	}
-	defer func() { db.Pool = oldPool }()
-
-	err := sendDeviceLockCommand(context.Background(), uuid.New(), "udid-ios", "ios", nil, time.Now(), nil, nil, 1)
-	if err != nil {
-		t.Errorf("iOS DeviceLock enqueue failed: %v", err)
-	}
-}
-
-func TestSendDeviceLockCommand_iOS_RequestBuildError(t *testing.T) {
-	// Inject a failing newHTTPRequest to cover the err!=nil early-return branch.
-	old := newHTTPRequest
-	newHTTPRequest = func(_ context.Context, _, _ string, _ io.Reader) (*http.Request, error) {
-		return nil, &SimpleError{msg: "injected build error"}
-	}
-	defer func() { newHTTPRequest = old }()
-
-	assert.Error(t, sendDeviceLockCommand(context.Background(), uuid.Nil, "udid", "ios", nil, time.Now(), nil, nil, 1))
-}
-
-func TestSendDeviceLockCommand_iOS_HTTPError(t *testing.T) {
-	// Use a closed server to force connection refused.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	url := srv.URL
-	srv.Close() // immediately close so requests fail
-
-	old := nanomdmApiUrl
-	nanomdmApiUrl = url
-	defer func() { nanomdmApiUrl = old }()
-
-	assert.Error(t, sendDeviceLockCommand(context.Background(), uuid.Nil, "udid-ios", "ios", nil, time.Now(), nil, nil, 1))
-}
-
-func TestSendDeviceLockCommand_iOS_HTTPStatusError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer srv.Close()
-
-	old := nanomdmApiUrl
-	nanomdmApiUrl = srv.URL
-	t.Cleanup(func() { nanomdmApiUrl = old })
-
-	assert.Error(t, sendDeviceLockCommand(context.Background(), uuid.Nil, "udid-ios", "ios", nil, time.Now(), nil, nil, 1))
-}
-
-func TestSendDeviceLockCommand_iOS_WithAPIKey(t *testing.T) {
-	// Cover the nanomdmApiKey != "" branch that sets BasicAuth and the
-	// NanoMDM enqueue contract (PUT + XML DeviceLock plist body).
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user, pass, ok := r.BasicAuth()
-		if !ok || user != "nanomdm" || pass != "test-key" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		if r.Method != http.MethodPut {
-			t.Errorf("expected PUT, got %s", r.Method)
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-		if !strings.HasPrefix(r.URL.Path, "/v1/enqueue/") {
-			t.Errorf("unexpected enqueue path: %s", r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		body, _ := io.ReadAll(r.Body)
-		if !bytes.Contains(body, []byte("<string>DeviceLock</string>")) {
-			t.Errorf("DeviceLock plist body missing RequestType: %s", body)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	oldURL := nanomdmApiUrl
-	oldKey := nanomdmApiKey
-	oldPool := db.Pool
-	nanomdmApiUrl = srv.URL
-	nanomdmApiKey = "test-key"
-	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if strings.Contains(sql, "SELECT EXISTS") {
-				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*bool) = false
-					return nil
-				}}
-			}
-			return &MockRow{}
-		},
-	}
-	defer func() {
-		nanomdmApiUrl = oldURL
-		nanomdmApiKey = oldKey
-		db.Pool = oldPool
-	}()
-
-	_ = sendDeviceLockCommand(context.Background(), uuid.New(), "udid-ios-key", "ios", nil, time.Now(), nil, nil, 1)
+	assert.ErrorIs(t, sendDeviceLockCommand(context.Background(), uuid.New(), "udid-ios", "ios", nil, time.Now(), nil, nil, 1), errIOSLockNotDirect)
 }
 
 func TestUnlockDevice_WithPushToken(t *testing.T) {

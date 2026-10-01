@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -64,6 +66,16 @@ func TestVidiRelayEncryptedQueue(t *testing.T) {
 }
 
 func TestVidiRelayPostgresLifecycle(t *testing.T) {
+	// The full production adapter stack also authorizes sealed profile delivery
+	// in Core. Supply an active permit for this encrypted-storage lifecycle test;
+	// the profile adapter tests separately exercise revocation and fail-closed
+	// behavior. The Relay-only harness ignores these settings.
+	gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer gate.Close()
+	t.Setenv("VIDI_PROFILE_REPAIR_AUTH_URL", gate.URL)
+	t.Setenv("NANOMDM_WEBHOOK_KEY", "relay-lifecycle-fixture")
 	dsn := os.Getenv("VIDI_RELAY_NANOMDM_TEST_DSN")
 	if dsn == "" {
 		t.Skip("VIDI_RELAY_NANOMDM_TEST_DSN not set")

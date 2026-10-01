@@ -226,7 +226,7 @@ func insertQueuedCommandWithExecutor(
 	_, err := exec.Exec(ctx,
 		`INSERT INTO mdm_commands
 		 (id, device_id, enrollment_id, command_uuid, request_type, purpose, profile_identifier, desired_revision, plist, state, created_at, read_dispatch_lease_until, read_dispatch_claim)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,CASE WHEN $6 IN ('ios:InstalledAppList','ios:DeviceInformation','ios:ProfileList') THEN now()+interval '30 seconds' END,CASE WHEN $6 IN ('ios:InstalledAppList','ios:DeviceInformation','ios:ProfileList') THEN $4::uuid END)`,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CASE WHEN $6='ios:DeviceLock' THEN clock_timestamp() ELSE $11 END,CASE WHEN $6 IN ('ios:InstalledAppList','ios:DeviceInformation','ios:ProfileList') THEN now()+interval '30 seconds' END,CASE WHEN $6 IN ('ios:InstalledAppList','ios:DeviceInformation','ios:ProfileList') THEN $4::uuid END)`,
 		uuid.New(), deviceID, enrollmentID, cmdUUID, requestType, purpose, profileIdentifier,
 		desiredRevision, string(plist), CommandStatePending, time.Now().UTC(),
 	)

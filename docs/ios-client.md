@@ -134,6 +134,15 @@ check-in; a `command_error` fails the command.
 Supported commands: `InstallProfile`, `RemoveProfile`, `ProfileList`,
 `DeviceInformation`, `InstalledApplicationList`, and `DeviceLock`.
 
+iOS Secure Lock repeatedly reasserts native `DeviceLock` while the desired
+`lock_revision` and `locked_until` remain active. A device ACK re-arms a fresh
+command after approximately five seconds; APNs acceptance does not. Final
+NanoMDM delivery is fenced against unlock, expiry and stale enrollment/revisions.
+This is not supervised Managed Lost Mode or an absolute non-bypassable lock:
+a passcode holder may have a small interval before the next command is processed.
+See [Persistent iOS Secure Lock](ios-secure-lock.md) for lifecycle, failure
+recovery, safety checks and deployment requirements.
+
 ## 5. Command/inventory storage
 
 Core-owned schema (created idempotently at Core startup by the versioned

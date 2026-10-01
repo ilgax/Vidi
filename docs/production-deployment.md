@@ -519,6 +519,7 @@ docker compose ps core
 - Confirm the device appears in the dashboard and `TokenUpdate`/`Connect` heartbeats arrive.
 - Poke through the same private NanoMDM management access used for certificate installation: `curl -u "nanomdm:${NANOMDM_API_KEY}" -X PUT http://127.0.0.1:9000/v1/push/<enrollment-id>`. Inspect the parsed per-enrollment result as well as the HTTP status: an HTTP 200/207 can still contain a push error. APNs acceptance is not a completed device command; verify a subsequent authenticated device response.
 - Issue a teacher lock from the dashboard: the endpoint responds `202` with `command_delivery: pending_reconciliation` because NanoMDM enqueues the `DeviceLock` plist and delivery completes on the device's next check-in. Confirm the device actually locks.
+- While the iOS lock remains active, confirm fresh DeviceLock UUIDs follow successful device ACKs after approximately five seconds. Unlock or duration expiry must stop reassertion. Deploy the matching Core/NanoMDM images and `mdm-init` cancellation/retention hooks, draining old NanoMDM writers; see [Persistent iOS Secure Lock](ios-secure-lock.md). This remains distinct from supervised Managed Lost Mode.
 
 ### Lock semantics and rollback
 
