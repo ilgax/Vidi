@@ -36,7 +36,7 @@
           <input v-model="search" class="input w-full" type="search" :placeholder="$t('blocks.apps.search_placeholder')" />
         </label>
       </div>
-      <p class="text-xs text-slate-500 dark:text-slate-400">{{ $t('blocks.apps.inheritance_help') }}</p>
+      <p v-if="platform !== 'ios'" class="text-xs text-slate-500 dark:text-slate-400">{{ $t('blocks.apps.inheritance_help') }}</p>
       <div class="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
         <label class="min-w-64 flex-1 space-y-1">
           <span class="field-label">{{ $t('blocks.apps.manual_identifier') }}</span>
@@ -67,13 +67,17 @@
             <h3 class="font-semibold text-slate-900 dark:text-white">{{ app.app_label || app.package_name }}</h3>
             <p class="font-mono text-xs text-slate-400">{{ app.package_name }}</p>
           </div>
-          <span class="badge-gray">{{ app.observed === false ? $t('blocks.apps.manual') : $t('blocks.apps.observed') }}</span>
+          <span v-if="platform !== 'ios'" class="badge-gray">{{ app.observed === false ? $t('blocks.apps.manual') : $t('blocks.apps.observed') }}</span>
+          <label v-else class="flex items-center gap-3 text-sm font-semibold text-slate-700 dark:text-slate-200">
+            {{ $t('blocks.apps.rules.always_block') }}
+            <button type="button" role="switch" class="policy-switch" :aria-label="`${$t('blocks.apps.rules.always_block')}: ${app.app_label || app.package_name}`" :aria-checked="isAlwaysBlocked(app)" :disabled="saving === draftKey(app, 'always_block')" @click="toggleAlwaysBlock(app)"><span /></button>
+          </label>
         </div>
-        <div class="grid grid-cols-1 gap-3 xl:grid-cols-2">
-          <div v-for="kind in ruleTypes" :key="kind" class="space-y-2 rounded border border-slate-100 p-3 dark:border-slate-800" :class="{ 'opacity-60': !isRuleSupported(kind) }">
+        <div v-if="platform !== 'ios'" class="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <div v-for="kind in ruleTypes" :key="kind" class="space-y-2 rounded border border-slate-100 p-3 dark:border-slate-800">
             <div class="flex items-center justify-between gap-2">
               <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">{{ $t(`blocks.apps.rules.${kind}`) }}</span>
-              <select v-model="draftFor(app, kind).mode" class="input w-32 py-1 text-xs" :disabled="!isRuleSupported(kind)" @change="onModeChange(app, kind)">
+              <select v-model="draftFor(app, kind).mode" class="input w-32 py-1 text-xs" @change="onModeChange(app, kind)">
                 <option value="inherit">{{ $t('blocks.apps.modes.inherit') }}</option>
                 <option value="disabled">{{ $t('blocks.apps.modes.disabled') }}</option>
                 <option value="configured">{{ $t('blocks.apps.modes.configured') }}</option>
@@ -83,8 +87,7 @@
               {{ $t('blocks.apps.effective') }}: {{ modeLabel(app.rules[kind]?.effective_mode || 'inherit') }}
               <span v-if="app.rules[kind]?.source"> · {{ sourceLabel(app.rules[kind]?.source || 'none') }}</span>
             </p>
-            <p v-if="!isRuleSupported(kind)" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('blocks.apps.ios_rule_unavailable') }}</p>
-            <div v-else-if="draftFor(app, kind).mode === 'configured'" class="space-y-2">
+            <div v-if="draftFor(app, kind).mode === 'configured'" class="space-y-2">
               <select v-if="kind === 'temporary_block'" v-model.number="draftFor(app, kind).duration_minutes" class="input w-full py-1 text-sm">
                 <option :value="null">{{ $t('blocks.apps.choose_duration') }}</option>
                 <option v-for="minutes in temporaryDurations" :key="minutes" :value="minutes">{{ minutes }} {{ $t('blocks.apps.minutes') }}</option>
@@ -185,6 +188,21 @@ function sourceLabel(source: string): string { return t(`blocks.apps.sources.${s
 function draftKey(app: AppView, kind: RuleType): string { return `${platform.value}:${app.package_name}:${kind}` }
 function resetDrafts() { Object.keys(drafts).forEach(key => { delete drafts[key] }) }
 function isRuleSupported(kind: RuleType): boolean { return isAppBlockingRuleSupported(platform.value, kind) }
+
+function isAlwaysBlocked(app: AppView): boolean { return app.rules.always_block?.effective_mode === 'configured' }
+
+function toggleAlwaysBlock(app: AppView) {
+  const draft = draftFor(app, 'always_block')
+  draft.error = ''
+  if (isAlwaysBlocked(app)) {
+    // Clearing this scope's own rule falls back to broader scopes; a block
+    // inherited from a broader scope needs an explicit override instead.
+    draft.mode = app.rules.always_block?.source === scope.value ? 'inherit' : 'disabled'
+  } else {
+    draft.mode = 'configured'
+  }
+  void saveRule(app, 'always_block')
+}
 
 function currentPolicyKey(): string {
   return appBlockingPolicyKey({

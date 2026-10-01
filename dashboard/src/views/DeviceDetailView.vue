@@ -104,19 +104,13 @@
                   <dt class="compact-label">
                     {{ t('device_detail.info.enrolled') }}
                   </dt>
-                  <dd>{{ formatDeviceDate(device.enrolled_at) }}</dd>
+                  <dd>{{ formatDeviceDate(device.enrolled_at, locale) }}</dd>
                 </div>
                 <div v-if="device.ios?.battery_level != null">
                   <dt class="compact-label">
                     {{ t('device_detail.ios.battery') }}
                   </dt>
                   <dd>{{ Math.round(device.ios.battery_level * 100) }}%</dd>
-                </div>
-                <div v-if="device.ios?.available_storage != null">
-                  <dt class="compact-label">
-                    {{ t('device_detail.ios.available_storage') }}
-                  </dt>
-                  <dd>{{ device.ios.available_storage.toFixed(1) }} GB</dd>
                 </div>
               </dl>
             </section>
@@ -342,7 +336,7 @@ import IOSCompliancePanel from '../components/IOSCompliancePanel.vue'
 import IncidentSummary from '../components/IncidentSummary.vue'
 const route = useRoute(),
   router = useRouter(),
-  { t } = useI18n(),
+  { t, locale } = useI18n(),
   auth = useAuthStore(),
   ws = useWsStore(),
   toast = useToast()

@@ -28,6 +28,16 @@ export function activityLocation(
     },
   }
 }
+// Each protection check opens the page where that component is managed or
+// observed: remote management, app restrictions, or the network activity log.
+export function protectionCheckLocation(
+  check: 'management' | 'restrictions' | 'dns' | 'network',
+  deviceId: string,
+): RouteLocationRaw {
+  if (check === 'management') return `/devices/${deviceId}/settings`
+  if (check === 'restrictions') return `/devices/${deviceId}/apps`
+  return activityLocation('network', deviceId)
+}
 export interface ActivityEvent {
   key: string
   timestamp: string

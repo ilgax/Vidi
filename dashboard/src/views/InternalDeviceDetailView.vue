@@ -60,7 +60,7 @@
             </div>
             <div>
               <dt class="compact-label">{{ $t('device_detail.info.enrolled') }}</dt>
-              <dd class="compact-value">{{ formatDeviceDate(device.enrolled_at) }}</dd>
+              <dd class="compact-value">{{ formatDeviceDate(device.enrolled_at, locale) }}</dd>
             </div>
             <div v-if="isDev && device.udid" class="min-w-0">
               <dt class="compact-label">{{ $t('device_detail.info.udid') }}</dt>
@@ -730,7 +730,7 @@ const router = useRouter()
 const id = route.params.id as string
 const toast = useToast()
 const confirm = useConfirm()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 interface Device {
   id: string; student_id: string; udid: string; platform: string

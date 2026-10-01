@@ -442,7 +442,6 @@
       "add_manual": "Add app",
       "invalid_package": "Enter a valid Android package name.",
       "invalid_identifier": "Enter a valid app identifier for the selected platform.",
-      "ios_rule_unavailable": "Unavailable on iOS until DeviceActivity support is added.",
       "inheritance_help": "Rules resolve field by field: device, then student, then teacher. Inherit leaves the broader value active; Disabled is an explicit override.",
       "observed": "Observed",
       "manual": "Manual",
