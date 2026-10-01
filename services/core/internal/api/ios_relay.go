@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"core/internal/relayconfig"
 	"core/internal/relayidentity"
@@ -302,7 +303,7 @@ func StartRelayReconciler(ctx context.Context) {
 				}
 				for _, id := range ids {
 					if err := reconcileRelayDevice(attempt, id); err != nil {
-						slog.Warn("Relay reconciliation unavailable", "device_id", id, "event_type", "relay.reconcile_failed")
+						slog.Warn("Relay reconciliation unavailable", "device_id", id, "event_type", "relay.reconcile_failed", "reason", relayFailureReason(err))
 					}
 				}
 				cancel()
@@ -371,7 +372,7 @@ func HandleSetRelay(w http.ResponseWriter, r *http.Request) {
 	RecordBlackbox(r.Context(), id, "management", "relay.desired", "info", map[string]any{"status": string(request.Override)})
 	// On stale inventory, request ProfileList; installs remain gated at every enqueue boundary.
 	if err := reconcileRelayDevice(r.Context(), id); err != nil {
-		slog.Warn("Relay reconcile pending", "device_id", id)
+		slog.Warn("Relay reconcile pending", "device_id", id, "event_type", "relay.reconcile_failed", "reason", relayFailureReason(err))
 	}
 	if enrollment, err := enrollmentIDForDevice(r.Context(), id); err == nil {
 		_, _ = enqueueCommand(r.Context(), id, enrollment, ProfileListCommandPlist(), CommandPurposeProfileList, "")
@@ -468,4 +469,22 @@ func HandleRelayActivity(w http.ResponseWriter, r *http.Request) {
 		source = "relay"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"source": source, "buckets": buckets, "window_hours": 24, "truncated": len(buckets) == 2000})
+}
+
+// relayFailureReason makes reconcile failures diagnosable without logging
+// data: Relay's own errors are fixed strings, and database errors are reduced
+// to their SQLSTATE and table, never the message, which can quote values.
+func relayFailureReason(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		if pgErr.TableName != "" {
+			return "sqlstate " + pgErr.Code + " on " + pgErr.TableName
+		}
+		return "sqlstate " + pgErr.Code
+	}
+	reason := err.Error()
+	if len(reason) > 160 {
+		reason = reason[:160]
+	}
+	return reason
 }
