@@ -507,7 +507,7 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 	deliveryStatus := "sent"
 	responseStatus := http.StatusOK
 	if !replayed && platform == "ios" {
-		_ = dispatchTrackedReadCommand(commandCtx, lockCommand)
+		_ = dispatchIOSLockCommand(commandCtx, lockCommand)
 		deliveryStatus = "pending_reconciliation"
 		responseStatus = http.StatusAccepted
 	} else if !replayed {

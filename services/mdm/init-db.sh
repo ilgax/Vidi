@@ -158,3 +158,9 @@ psql --dbname="$database" --set=ON_ERROR_STOP=1 --set=reader_role="$reader_role"
 SELECT format('GRANT SELECT ON vidi_relay_queue TO %I', :'reader_role') \gexec
 SELECT format('GRANT EXECUTE ON FUNCTION vidi_cancel_relay_command(text,text) TO %I', :'reader_role') \gexec
 SQL
+
+# Native Secure Lock cancellation and bounded result history.
+psql --dbname="$database" --set=ON_ERROR_STOP=1 --file=/usr/local/share/nanomdm/secure-lock-storage.sql
+psql --dbname="$database" --set=ON_ERROR_STOP=1 --set=reader_role="$reader_role" <<'SQL'
+SELECT format('GRANT EXECUTE ON FUNCTION vidi_cancel_lock_command(text,text) TO %I', :'reader_role') \gexec
+SQL
