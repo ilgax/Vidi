@@ -6,7 +6,13 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetPublicKeyCredentialOption
 import androidx.credentials.PublicKeyCredential
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialInterruptedException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.NoCredentialException
+import androidx.credentials.exceptions.domerrors.NotAllowedError
+import androidx.credentials.exceptions.domerrors.SecurityError
+import androidx.credentials.exceptions.publickeycredential.GetPublicKeyCredentialDomException
 import com.vidi.android.data.api.*
 import com.vidi.android.worker.DevControlException
 import com.vidi.android.worker.devData
@@ -34,12 +40,25 @@ class PasskeyFactor : DevAuthFactor {
                 ?: throw DevControlException("no_compatible_credential")
             return ApiClient.api.completeDevFactor(transaction.transaction_id, id,
                 DevFactorInput(credential = Json.parseToJsonElement(credential.authenticationResponseJson))).devData()
-        } catch (cancelled: GetCredentialCancellationException) {
-            throw DevControlException("passkey_cancelled")
-        } catch (missing: NoCredentialException) {
-            throw DevControlException("no_compatible_credential")
+        } catch (failure: GetCredentialException) {
+            android.util.Log.w("PasskeyFactor", "Credential request failed: ${failure.type}", failure)
+            throw DevControlException(passkeyErrorCode(failure))
         }
     }
+}
+
+/** Keeps Credential Manager failures distinct from network and Core failures. */
+internal fun passkeyErrorCode(failure: GetCredentialException): String = when (failure) {
+    is GetCredentialCancellationException -> "passkey_cancelled"
+    is NoCredentialException -> "no_compatible_credential"
+    is GetCredentialInterruptedException -> "passkey_interrupted"
+    is GetCredentialProviderConfigurationException -> "passkey_provider_unavailable"
+    is GetPublicKeyCredentialDomException -> when (failure.domError) {
+        is NotAllowedError -> "passkey_not_allowed"
+        is SecurityError -> "rp_app_association_unavailable"
+        else -> "passkey_failed"
+    }
+    else -> "passkey_failed"
 }
 
 class PassphraseFactor : DevAuthFactor {
