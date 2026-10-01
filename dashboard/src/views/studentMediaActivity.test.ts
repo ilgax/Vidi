@@ -59,7 +59,9 @@ function mediaPage() {
   }
 }
 
-async function render() {
+const ipad = {...device, id: 'device-ipad', platform: 'ios', name: 'iPad Air'}
+
+async function render(path = '/activity/media?student_id=student-one&window=today') {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -67,7 +69,7 @@ async function render() {
       {path: '/devices/:id', component: {template: '<div />'}},
     ],
   })
-  await router.push('/activity/media?student_id=student-one&window=today')
+  await router.push(path)
   await router.isReady()
   const wrapper = mount(ActivityView, {
     attachTo: document.body,
@@ -149,5 +151,24 @@ describe('global Activity media with a student scope', () => {
     await wrapper.findAll('input[type=date]')[0]!.setValue('2026-09-01')
     await flushPromises()
     expect(mediaRequest()?.[1].params.since).toBe(new Date('2026-09-01T00:00:00').toISOString())
+  })
+  it('offers only Android devices on the Media and Screen time tabs', async () => {
+    get.mockImplementation(async (url: string) => ({data: {data:
+      url === '/teacher/devices' ? [device, ipad] :
+      url === '/teacher/students' ? [student] :
+      url === '/teacher/activity' ? {items: [], next_cursor: null} :
+      url === '/teacher/media-activities' ? mediaPage() : []}}))
+    const wrapper = await render('/activity/media?student_id=student-one&device_id=device-ipad&window=today')
+    const options = () => wrapper.findAll('select')[2]!.findAll('option').map(option => option.text())
+    expect(options()).toEqual([en.activity.all_devices, 'Galaxy Tab S9'])
+    expect((wrapper.findAll('select')[2]!.element as HTMLSelectElement).value).toBe('')
+    expect(mediaRequest()?.[1].params.device_id).toBeUndefined()
+    await button(wrapper, en.activity.sections['screen-time'])!.trigger('click')
+    await flushPromises()
+    expect(options()).toEqual([en.activity.all_devices, 'Galaxy Tab S9'])
+    await button(wrapper, en.activity.sections.network)!.trigger('click')
+    await flushPromises()
+    expect(options()).toEqual([en.activity.all_devices, 'Galaxy Tab S9', 'iPad Air'])
+    expect((wrapper.findAll('select')[2]!.element as HTMLSelectElement).value).toBe('device-ipad')
   })
 })
