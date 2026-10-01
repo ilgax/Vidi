@@ -1,11 +1,14 @@
 # iOS Network Relay
 
-**Physical-iPad acceptance remains NOT RUN.** Production Relay infrastructure is
-now provisioned (public `relay.vidi.ilgax.dev` -> the dedicated listener address,
-dedicated issuer CA and storage keyring, dataplane trust CA, least-privilege DB
-role/grants and a dedicated Let's Encrypt certificate), and Relay is part of the
-normal production deployment. Profile installation, H3 transport and CONNECT-UDP
-on physical iPads have not been tested. Base: iDNS v2 PR #45.
+**Physical-iPad acceptance is partial.** On 2026-10-01 one iPadOS 26+ iPad in
+production installed the Relay profile hands-free, sent traffic through Relay,
+kept MDM management working and removed the profile when disabled (see
+[Recorded results](#recorded-results)). Everything else in the acceptance matrix
+is still NOT RUN. Production Relay infrastructure is provisioned (public
+`relay.vidi.ilgax.dev` -> the dedicated listener address, dedicated issuer CA and
+storage keyring, dataplane trust CA, least-privilege DB role/grants and a
+dedicated Let's Encrypt certificate), and Relay is part of the normal production
+deployment. Base: iDNS v2 PR #45.
 
 ## Final v1 authentication: dedicated same-profile PKCS#12
 
@@ -401,11 +404,27 @@ NanoMDM storage adapter until encrypted pending commands have been canceled/drai
 
 ## Physical iPad acceptance matrix
 
-**Every row is NOT RUN.** Automated loopback tests are not iPad evidence. Record
-tester, date, device/OS, network, profile hash, observed behavior and safe diagnostics
-for each row, on both a 26+ strict device and an iPadOS 18 weaker device where applicable.
+Automated loopback tests are not iPad evidence. Record tester, date, device/OS,
+network, profile hash, observed behavior and safe diagnostics for each row, on both
+a 26+ strict device and an iPadOS 18 weaker device where applicable.
 
-### Minimum merge-readiness check — NOT RUN
+### Recorded results
+
+**2026-10-01**: one production iPad, iPadOS 26+ (strict mode). Checked remotely
+from the dashboard and the production host, without hands on the device.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Install | PASS | Device override set to Enabled. The profile went from "Profile command pending" to "Profile present and current" with no interaction on the iPad. |
+| Traffic through Relay | PASS | Network Activity showed authenticated traffic to Apple, iCloud and WhatsApp hostnames and to direct IPv4 destinations. `/metrics`: `ready 1`, `authorized_devices 1`, `accepted_total 57`, `denied_total 0`, `auth_rejected_total 0`, `policy_degraded 0`, `telemetry_dropped_total 0`, `udp_dropped_total 0`. |
+| Management with Relay active | PASS | Refresh iOS Status and Refresh Installed Apps completed. |
+| Disable and removal | PASS | Device override set to Disabled; the profile was removed. |
+
+Not yet checked on a device: UDP and QUIC flows specifically, blocking through
+Relay, the user toggle, other networks, sleep/reboot, outages, VPN bypass and
+the iPadOS 17–25 (weaker) mode.
+
+### Minimum merge-readiness check — partial (see Recorded results)
 
 On one physical iPadOS 26+ device: install; inspect the separate Relay identity and
 Relay payload; confirm correct client certificate; exercise H3 TCP and CONNECT-UDP;
@@ -414,7 +433,7 @@ verify direct `umitylmz.com` and `vidi.ilgax.dev` management recovery; disable t
 RemoveProfile; verify ordinary networking returns. Record all twelve steps before
 changing this PR from draft.
 
-### Full acceptance matrix — NOT RUN
+### Full acceptance matrix
 
 | Group | Required cases | Status |
 | --- | --- | --- |
@@ -427,7 +446,7 @@ changing this PR from draft.
 | Accounting | streaming/messaging over 45 minutes produces periodic byte buckets | NOT RUN |
 | VPN bypass | WireGuard; Proton VPN; Cloudflare WARP; IKEv2; OpenVPN where available | NOT RUN |
 | Other bypass | custom/secure DNS; pre-26 toggle; attempt to remove management | NOT RUN |
-| Override | disable one iPadOS 18 device; re-enable; other devices unchanged | NOT RUN |
+| Override | disable one iPadOS 18 device; re-enable; other devices unchanged | NOT RUN (disable and removal passed on an iPadOS 26+ device) |
 | Policy | teacher/developer precedence; student scope; current schedules/temporary policy | NOT RUN |
 | Outages | policy backend; telemetry/Core/DB; Relay process/host; revocation/identity rotation | NOT RUN |
 | Broken Relay recovery | APNs delivery; MDM work; Vidi root/subdomains reachable directly | NOT RUN |
@@ -440,7 +459,8 @@ bypass-proof or physically accepted by this branch.
 
 ## Exact rollback/removal path
 
-No device has been installed by this branch. After eventual approved activation:
+Relay has been installed on, and removed from, a production iPad (see Recorded
+results). To remove it:
 
 1. Set the affected device override to `disabled` through Device Detail or the
    developer PUT endpoint. This is the immediate per-device recovery path. Keep
