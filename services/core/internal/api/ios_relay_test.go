@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"core/internal/relayconfig"
 )
@@ -103,5 +106,18 @@ func TestRelayDiagnosticsRequireRealDeveloper(t *testing.T) {
 	HandleGetRelay(w, r)
 	if w.Code != http.StatusForbidden {
 		t.Fatal(w.Code)
+	}
+}
+
+func TestRelayFailureReasonNeverLogsDatabaseMessages(t *testing.T) {
+	if got := relayFailureReason(errors.New("relay storage contract unavailable")); got != "relay storage contract unavailable" {
+		t.Fatalf("fixed reason changed: %q", got)
+	}
+	err := fmt.Errorf("reconcile: %w", &pgconn.PgError{Code: "42501", Message: `permission denied for view "secret value"`, TableName: "vidi_relay_queue"})
+	if got := relayFailureReason(err); got != "sqlstate 42501 on vidi_relay_queue" {
+		t.Fatalf("database reason: %q", got)
+	}
+	if got := relayFailureReason(&pgconn.PgError{Code: "23505", Message: "Key (x)=(value) already exists"}); got != "sqlstate 23505" {
+		t.Fatalf("database reason without table: %q", got)
 	}
 }
