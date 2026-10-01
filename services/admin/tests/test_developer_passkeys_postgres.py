@@ -15,6 +15,7 @@ from app.models.audit_event import AuditEvent
 from app.routers.passkey import _android_app_origins
 from tests.test_passkey_postgres import (
     Authenticator,
+    b64,
     headers,
     login,
     migration,
@@ -131,6 +132,30 @@ async def test_android_existing_dev_credential_scope_uv_origin_replay(
         json={"transaction_id": secrets.token_urlsafe(32)},
     )
     assert unauthorized.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_android_ceremony_names_active_developer_credentials(
+    passkey_db, monkeypatch
+):
+    # Android only offers security-key credentials it is asked for by ID.
+    db = passkey_db
+    monkeypatch.setattr(settings, "INTERNAL_API_KEY", "internal-test")
+    monkeypatch.setattr(settings, "ANDROID_RELEASE_CERT_SHA256", "12:" * 31 + "12")
+    developer, teacher = AndroidAuthenticator(), AndroidAuthenticator()
+    assert (await register(db, developer, other=True)).status_code == 200
+    assert (await register(db, teacher)).status_code == 200
+    assert (await portal_begin(db))["options"]["allowCredentials"] == [
+        {"id": b64(developer.id), "type": "public-key", "transports": ["internal"]}
+    ]
+    developer.origin = _android_app_origins()[0]
+    assert (await portal_complete(db, developer, db["other"]))[0].status_code == 200
+    async with db["factory"]() as session:
+        await session.execute(
+            text("UPDATE users SET is_active=false WHERE id=:id"), {"id": db["other"]}
+        )
+        await session.commit()
+    assert (await portal_begin(db))["options"]["allowCredentials"] == []
 
 
 @pytest.mark.asyncio

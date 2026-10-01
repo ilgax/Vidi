@@ -723,15 +723,49 @@ class _DevTransactionComplete(_DevTransactionBody):
     credential: dict[str, Any]
 
 
-async def _scoped_options(session: AsyncSession, challenge_key: str) -> dict:
+async def _scoped_options(
+    session: AsyncSession,
+    challenge_key: str,
+    allow_credentials: list[PublicKeyCredentialDescriptor] | None = None,
+) -> dict:
     rp_id, _ = _get_rp_params()
     options = generate_authentication_options(
         rp_id=rp_id,
-        allow_credentials=[],
+        allow_credentials=allow_credentials or [],
         user_verification=UserVerificationRequirement.REQUIRED,
     )
     await _store_challenge(session, challenge_key, options.challenge)
     return {"options": json.loads(options_to_json(options))}
+
+
+def _descriptor(credential: PasskeyCredential) -> PublicKeyCredentialDescriptor:
+    transports = []
+    for transport in credential.transports or []:
+        try:
+            transports.append(AuthenticatorTransport(transport))
+        except ValueError:
+            continue
+    return PublicKeyCredentialDescriptor(
+        id=credential.credential_id, transports=transports or None
+    )
+
+
+async def _developer_credentials(
+    session: AsyncSession,
+) -> list[PublicKeyCredentialDescriptor]:
+    """Name every active developer credential for the Android ceremony.
+
+    Android's Credential Manager does not reliably offer discoverable
+    credentials on USB/NFC security keys when allowCredentials is empty, so a
+    developer holding only a security key could never produce an assertion.
+    """
+    result = await session.execute(
+        select(PasskeyCredential)
+        .join(User, User.id == PasskeyCredential.user_id)
+        .where(User.role == "dev", User.is_active == True)
+        .order_by(PasskeyCredential.created_at)
+    )
+    return [_descriptor(credential) for credential in result.scalars().all()]
 
 
 @router.post("/internal/devportal/begin")
@@ -744,7 +778,11 @@ async def devportal_begin(
     if not _android_app_origins():
         raise HTTPException(503, "Android passkey identity is not configured")
     return DataResponse(
-        data=await _scoped_options(session, f"portal:{body.transaction_id}")
+        data=await _scoped_options(
+            session,
+            f"portal:{body.transaction_id}",
+            await _developer_credentials(session),
+        )
     )
 
 
