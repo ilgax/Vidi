@@ -527,6 +527,8 @@
 
         <IOSProfileIntegrityPanel :key="device.id" :device-id="device.id" />
 
+        <IOSRelayPanel :key="device.id" :device-id="device.id" />
+
         <div class="flex flex-wrap gap-2">
           <button class="btn-secondary" :disabled="iosWorking" @click="refreshIOSStatus">
             {{ iosWorking ? $t('device_detail.ios.working') : $t('device_detail.ios.refresh_status') }}
@@ -570,8 +572,6 @@
 
       <div class="grid items-start gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
         <!-- DNS statistics -->
-        <IOSRelayPanel v-if="device?.platform === 'ios'" :device-id="device.id" />
-
         <section v-if="dnsStats" class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
             <h2 class="compact-heading">{{ $t('device_detail.stats.title') }}</h2>

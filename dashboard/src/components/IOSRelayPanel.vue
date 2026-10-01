@@ -32,7 +32,17 @@
         <p class="text-sm">{{ text.upload }}: {{ bytes(totals.uploaded) }} · {{ text.download }}: {{ bytes(totals.downloaded) }}</p>
         <svg v-if="series.length" viewBox="0 0 720 100" class="w-full h-28" role="img" :aria-label="text.chart"><rect v-for="(point, index) in series" :key="point.start" :x="index * 720 / series.length" :y="100 - point.height" :width="Math.max(1, 720 / series.length - 1)" :height="point.height" fill="currentColor" class="text-sky-600"><title>{{ new Date(point.start).toLocaleString() }}: {{ bytes(point.bytes) }}</title></rect></svg>
         <p class="text-xs text-slate-500">{{ text.chart }}</p>
-        <div class="overflow-x-auto"><table class="w-full text-sm text-left"><thead><tr><th>{{ text.destination }}</th><th>{{ text.upload }}</th><th>{{ text.download }}</th><th>{{ text.allowed }}</th><th>{{ text.blocked }}</th></tr></thead><tbody><tr v-for="row in destinations" :key="row.name" class="border-t dark:border-slate-700"><td class="py-2 break-all">{{ row.name }}</td><td>{{ bytes(row.uploaded) }}</td><td>{{ bytes(row.downloaded) }}</td><td>{{ row.allowed }}</td><td>{{ row.blocked }}</td></tr></tbody></table></div>
+        <!-- Switch on the card's own width: the five-column table needs about 48rem,
+             which portrait tablets and phones do not give this card. -->
+        <div class="@container">
+        <ul class="divide-y divide-slate-100 rounded-md border border-slate-200 @3xl:hidden dark:divide-slate-800 dark:border-slate-800" data-testid="relay-destinations-stacked">
+          <li v-for="row in destinations" :key="row.name" class="px-3 py-2 text-sm">
+            <p class="break-all font-medium">{{ row.name }}</p>
+            <p class="mt-0.5 text-xs tabular-nums text-slate-500">{{ text.upload }} {{ bytes(row.uploaded) }} · {{ text.download }} {{ bytes(row.downloaded) }} · {{ text.allowed }} {{ row.allowed }} · {{ text.blocked }} {{ row.blocked }}</p>
+          </li>
+        </ul>
+        <div class="hidden overflow-x-auto @3xl:block"><table class="w-full text-sm text-left"><thead><tr><th>{{ text.destination }}</th><th>{{ text.upload }}</th><th>{{ text.download }}</th><th>{{ text.allowed }}</th><th>{{ text.blocked }}</th></tr></thead><tbody><tr v-for="row in destinations" :key="row.name" class="border-t dark:border-slate-700"><td class="py-2 break-all">{{ row.name }}</td><td>{{ bytes(row.uploaded) }}</td><td>{{ bytes(row.downloaded) }}</td><td>{{ row.allowed }}</td><td>{{ row.blocked }}</td></tr></tbody></table></div>
+        </div>
         <p v-if="activity.truncated" class="text-xs text-amber-700">{{ text.truncated }}</p>
       </template>
       <p class="text-xs text-slate-500">{{ text.dns }}</p>
