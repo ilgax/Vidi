@@ -165,6 +165,8 @@ class DeviceStore internal constructor(
         val APP_BLOCK_POLICY = stringPreferencesKey("app_block_policy")
         val APP_BLOCK_ATTEMPTS = stringPreferencesKey("app_block_attempts")
         internal val APP_BLOCK_QUOTA_USAGE = stringPreferencesKey("app_block_quota_usage")
+        val HOME_IMAGE_URL = stringPreferencesKey("branding_home_image_url")
+        val APP_BLOCK_IMAGE_URL = stringPreferencesKey("branding_app_block_image_url")
         val TRUSTED_SERVER_TIME = stringPreferencesKey("trusted_server_time")
         val TRUSTED_ANCHOR_ELAPSED = longPreferencesKey("trusted_anchor_elapsed_ms")
         val TRUSTED_ANCHOR_BOOT_ID = longPreferencesKey("trusted_anchor_boot_id")
@@ -187,6 +189,8 @@ class DeviceStore internal constructor(
     val lockMessageFlow: Flow<String?> = dataStore.data.map { it[LOCK_MESSAGE] }
     val lockRevisionFlow: Flow<Long> = dataStore.data.map { it[LOCK_REVISION] ?: 0L }
     internal val lockStateFlow: Flow<StoredLockState> = dataStore.data.map(::readLockState)
+    val homeImageUrlFlow: Flow<String?> = dataStore.data.map { it[HOME_IMAGE_URL] }
+    val appBlockImageUrlFlow: Flow<String?> = dataStore.data.map { it[APP_BLOCK_IMAGE_URL] }
     val devModeFlow: Flow<Boolean> = dataStore.data.map { it[DEV_MODE] ?: false }
     val devPortalBlockedFlow: Flow<Boolean> =
         dataStore.data.map { it[DEV_PORTAL_BLOCKED] ?: false }
@@ -369,6 +373,19 @@ class DeviceStore internal constructor(
     suspend fun saveDevMode(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[DEV_MODE] = enabled
+        }
+    }
+
+    /** Stores the teacher's images; a cleared image restores the bundled artwork. */
+    suspend fun saveBranding(branding: com.vidi.android.data.api.TeacherBranding) {
+        dataStore.edit { prefs ->
+            for ((key, raw) in listOf(
+                HOME_IMAGE_URL to branding.home_image_url,
+                APP_BLOCK_IMAGE_URL to branding.app_block_image_url,
+            )) {
+                val url = BrandingImages.displayableUrl(raw)
+                if (url == null) prefs.remove(key) else prefs[key] = url
+            }
         }
     }
 

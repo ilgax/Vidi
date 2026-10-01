@@ -2,6 +2,7 @@ package com.vidi.android.worker
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
@@ -14,7 +15,14 @@ import android.view.WindowManager
 import android.widget.EditText
 import android.text.InputFilter
 import android.widget.LinearLayout
+import androidx.core.graphics.drawable.toBitmap
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.vidi.android.R
+import com.vidi.android.data.local.BrandingImages
+import com.vidi.android.data.local.DeviceStore
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -28,6 +36,7 @@ import kotlinx.coroutines.withContext
 internal class AppBlockOverlayController(
     private val context: Context,
     private val scope: CoroutineScope,
+    private val deviceStore: DeviceStore,
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var root: View? = null
@@ -41,6 +50,16 @@ internal class AppBlockOverlayController(
             Log.w("AppBlockOverlay", "Unable to load local blocker artwork", failure)
             null
         }
+    }
+
+    /** The teacher's app block image, from the shared image cache when offline. */
+    private suspend fun teacherPhoto(): Bitmap? {
+        val url = BrandingImages.displayableUrl(deviceStore.appBlockImageUrlFlow.first())
+            ?: return null
+        val result = context.imageLoader.execute(
+            ImageRequest.Builder(context).data(url).allowHardware(false).build(),
+        )
+        return (result as? SuccessResult)?.drawable?.toBitmap()
     }
 
     suspend fun show(
@@ -108,9 +127,9 @@ internal class AppBlockOverlayController(
                 shownPackage = packageName
                 shownReason = displayKey
                 screen.requestFocus()
-                // Attach the opaque blocker first. Decoding is cached and never awaited by show().
+                // Attach the opaque blocker first. Loading is cached and never awaited by show().
                 photoJob = scope.launch(Dispatchers.Main.immediate) {
-                    photo.await()?.let { if (root === screen) screen.setPhoto(it) }
+                    (teacherPhoto() ?: photo.await())?.let { if (root === screen) screen.setPhoto(it) }
                 }
             }.onFailure { failure ->
                 Log.e(

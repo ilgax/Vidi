@@ -102,7 +102,6 @@ class AndroidPackagingContractTest {
         val legacy = appFile("src/main/res/mipmap-anydpi/ic_launcher.xml")
         val legacyRound = appFile("src/main/res/mipmap-anydpi/ic_launcher_round.xml")
         val artwork = appFile("src/main/res/drawable/ic_launcher_artwork.xml")
-        val appIcon = appFile("src/main/res/drawable-nodpi/app_icon.jpg")
 
         assertTrue(adaptive.isFile)
         assertTrue(round.isFile)
@@ -110,13 +109,12 @@ class AndroidPackagingContractTest {
         assertTrue(legacyRound.isFile)
         assertTrue(adaptive.readText().contains("@drawable/ic_launcher_artwork"))
         assertTrue(round.readText().contains("@drawable/ic_launcher_artwork"))
-        assertTrue(artwork.readText().contains("@drawable/app_icon"))
-        assertTrue(artwork.readText().contains("android:top=\"10dp\""))
-        assertTrue(artwork.readText().contains("android:bottom=\"18dp\""))
-        assertTrue(artwork.readText().contains("android:left=\"14dp\""))
-        assertTrue(artwork.readText().contains("android:right=\"14dp\""))
-        assertTrue(appIcon.isFile)
-        assertTrue(appIcon.length() <= 500 * 1024)
+        // The default launcher icon is the generic Vidi eye. Teacher icons
+        // are separate launcher aliases (see LauncherIconsTest).
+        assertTrue(artwork.readText().contains("<vector"))
+        assertTrue(adaptive.readText().contains("<monochrome android:drawable=\"@drawable/ic_launcher_artwork\""))
+        assertTrue(round.readText().contains("<monochrome android:drawable=\"@drawable/ic_launcher_artwork\""))
+        assertFalse(appFile("src/main/res/drawable-nodpi/app_icon.jpg").exists())
         assertTrue(appFile("src/main/res/drawable/ic_stat_vidi.xml").isFile)
     }
 

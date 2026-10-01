@@ -65,6 +65,7 @@
 
     <PasskeySettings />
     <DevAuthPolicy v-if="auth.user?.role === 'dev' && !auth.impersonateUser" />
+    <BrandingSettings v-if="auth.effectiveRole === 'teacher'" />
 
     <!-- Language -->
     <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-6 space-y-5">
@@ -88,6 +89,7 @@
 </template>
 
 <script setup lang="ts">
+import BrandingSettings from '../components/BrandingSettings.vue'
 import DevAuthPolicy from '../components/DevAuthPolicy.vue'
 import PasskeySettings from '../components/PasskeySettings.vue'
 import UiIcon from '../components/UiIcon.vue'

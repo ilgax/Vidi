@@ -1,11 +1,18 @@
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:bottom="18dp"
-        android:left="14dp"
-        android:right="14dp"
-        android:top="10dp">
-        <bitmap
-            android:gravity="fill"
-            android:src="@drawable/app_icon" />
-    </item>
-</layer-list>
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Vidi eye mark, matching VidiMark and the dashboard favicon. Drawn in
+     the adaptive icon's 72dp visible circle so every launcher mask shows it
+     whole; the same shape serves as the themed-icon silhouette. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M31.68,54 Q54,26.64 76.32,54 Q54,81.36 31.68,54 Z"
+        android:strokeColor="#FFFDF9"
+        android:strokeWidth="3.96"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#E9DCC2"
+        android:pathData="M46.8,54 a7.2,7.2 0 1,0 14.4,0 a7.2,7.2 0 1,0 -14.4,0 Z" />
+</vector>
