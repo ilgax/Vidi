@@ -1186,6 +1186,47 @@
       "not_found": "This passkey no longer exists. Close this dialog and reload the list.",
       "action_error": "Could not update passkeys. Please try again."
     },
+    "branding": {
+      "title": "App branding",
+      "description": "Images your students' devices show instead of the app defaults. Changes reach devices on their next check-in.",
+      "loading": "Loading branding…",
+      "err_load": "Branding could not be loaded.",
+      "retry": "Try again",
+      "app_default": "App default",
+      "home_image": {
+        "title": "Home screen image",
+        "help": "Shown on the main screen of the Android app."
+      },
+      "lock_image": {
+        "title": "Default lock image",
+        "help": "Shown on a locked Android device when the lock has no image of its own. An image you pick for a single lock always takes precedence."
+      },
+      "app_block_image": {
+        "title": "App block image",
+        "help": "Shown on Android over an app you have blocked."
+      },
+      "btn_upload": "Upload image",
+      "btn_replace": "Replace",
+      "btn_uploading": "Uploading…",
+      "btn_reset": "Use default",
+      "formats": "PNG, JPEG, GIF or WebP, up to 5 MiB. Portrait images fit best.",
+      "msg_saved": "Branding image saved.",
+      "msg_reset": "Default image restored.",
+      "err_invalid": "File must be a supported image no larger than 5 MiB.",
+      "err_upload": "Failed to upload image.",
+      "err_reset": "Failed to restore the default image.",
+      "launcher": {
+        "title": "App icon",
+        "default": "Students' devices show the Vidi icon.",
+        "custom": "Students' devices show the icon “{key}”, bundled in the Android app.",
+        "key_label": "Icon key",
+        "key_placeholder": "e.g. school",
+        "btn_save": "Use icon",
+        "dev_help": "Developers only. Use the key of an icon bundled in the released Android app; devices on an older app keep the Vidi icon.",
+        "msg_saved": "App icon saved.",
+        "err_save": "Failed to save the app icon."
+      }
+    },
     "language": {
       "title": "Language",
       "description": "Choose the language used by the Vidi dashboard."

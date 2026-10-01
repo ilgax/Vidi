@@ -49,6 +49,8 @@ const blocks = [{ id: 'block-1', domain: 'example-game.test', action: 'block', s
 let maintenance = false
 const schedules = [{ id: 'schedule-1', student_id: 'student-1', days_of_week: [1,2,3,4,5], start_time: '08:00:00', end_time: '16:00:00' }]
 const vpnRequests = {}
+const branding = { home_image_url: null, lock_image_url: null, app_block_image_url: null, launcher_icon: null }
+const brandingImages = {}
 
 function dnsStats(window) {
   const days = window === '7d' || window === '30d'
@@ -69,13 +71,35 @@ function dnsStats(window) {
 async function api(req, res) {
   const url = new URL(req.url, 'http://localhost')
   const path = url.pathname.replace(/^\/api/, '')
+  const send = (data, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ data })) }
+  const brandingImage = path.match(/^\/(?:teacher\/branding|preview-branding)\/(home-image|lock-image|app-block-image)$/)
+  if (brandingImage) {
+    const kind = brandingImage[1]
+    const field = kind.replaceAll('-', '_') + '_url'
+    if (path.startsWith('/preview-branding/')) {
+      const image = brandingImages[kind]
+      if (!image) { res.writeHead(404); res.end(); return }
+      res.writeHead(200, { 'Content-Type': image.type, 'Cache-Control': 'no-store' }); res.end(image.bytes); return
+    }
+    if (req.method === 'POST') {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const raw = Buffer.concat(chunks)
+      const boundary = Buffer.from('\r\n--' + String(req.headers['content-type']).split('boundary=')[1])
+      const headerEnd = raw.indexOf('\r\n\r\n')
+      const type = /content-type:\s*([^\r\n]+)/i.exec(raw.subarray(0, headerEnd).toString())?.[1] ?? 'application/octet-stream'
+      if (!type.startsWith('image/') || type.includes('svg')) return send(null, 400)
+      brandingImages[kind] = { type, bytes: raw.subarray(headerEnd + 4, raw.indexOf(boundary, headerEnd)) }
+      branding[field] = `/api/preview-branding/${kind}?v=${Date.now()}`
+    } else if (req.method === 'DELETE') { delete brandingImages[kind]; branding[field] = null }
+    return send(branding)
+  }
   let body = {}
   if (req.method !== 'GET') {
     let raw = ''
     for await (const chunk of req) raw += chunk
     try { body = JSON.parse(raw || '{}') } catch { body = Object.fromEntries(new URLSearchParams(raw)) }
   }
-  const send = (data, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ data })) }
   const dev = req.headers.authorization?.includes('preview-dev')
   if (path.startsWith('/dev/blackbox') && (!dev || req.headers['x-impersonate'])) return send({}, 403)
   if (blackboxPreview(path, url, send, ago)) return
@@ -91,6 +115,8 @@ async function api(req, res) {
   if (path === '/auth/me') return send({ id: 'preview-user', name: 'Alex', surname: 'Morgan', role: dev ? 'dev' : 'teacher', is_active: true })
   if (path === '/auth/passkey/credentials') return send([{ id: 'sample-passkey', name: 'Classroom laptop', created_at: ago(2000), last_used_at: ago(20), transports: ['internal'], device_type: 'single_device' }])
   if (path === '/dev/teachers') return send([{ id: 'sample-teacher', name: 'Alex', surname: 'Morgan', student_count: 12, is_active: true, role: 'teacher', created_at: ago(20000) }])
+  if (path === '/teacher/branding') return send(branding)
+  if (path === '/teacher/branding/launcher-icon') { branding.launcher_icon = body.key ?? null; return send(branding) }
   if (path === '/teacher/maintenance') { if (req.method === 'POST') maintenance = body.enabled; return send({ enabled: maintenance }) }
   if (path === '/teacher/students') { if (req.method === 'POST') students.push({ ...body, id: randomUUID(), is_active: true }); return send(students) }
   if (path.startsWith('/teacher/students/')) {

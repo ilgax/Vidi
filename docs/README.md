@@ -19,6 +19,7 @@ results live in Git history, not here.
 | [Developer controls](developer-controls.md) | Android developer authentication and remote settings |
 | [Passkeys](passkeys.md) | Multiple passkeys per account and domain binding |
 | [Device Blackbox](device-blackbox.md) | Per-device evidence timeline |
+| [Teacher branding](teacher-branding.md) | Per-teacher images and app icons |
 | [Teacher lifecycle](teacher-lifecycle.md) | Disabling and purging teacher accounts |
 | [iOS MDM architecture](ios-client.md) | Profile enrollment and MDM commands |
 | [iOS app compliance](ios-app-compliance.md) | Prohibited-app detection and remediation |

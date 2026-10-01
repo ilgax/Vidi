@@ -128,7 +128,7 @@ internal class AppBlockScreen(
         val scale = maxOf(photo.width.toFloat() / image.intrinsicWidth, photo.height.toFloat() / image.intrinsicHeight)
         photo.imageMatrix = Matrix().apply {
             setScale(scale, scale)
-            // Keep the face and sign in view on portrait screens, cropping mostly the legs.
+            // Bias the crop upwards: artwork keeps its subject in the upper part.
             postTranslate((photo.width - image.intrinsicWidth * scale) / 2f,
                 (photo.height - image.intrinsicHeight * scale) * 0.15f)
         }

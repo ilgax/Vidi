@@ -119,6 +119,11 @@ case "$*" in
   'compose -f docker-compose.yml config --services')
     printf 'postgres\nadmin\ncore\ndns\nmdm\nproxy\nrelay\n'
     ;;
+  'compose -f docker-compose.yml run -T --rm --no-deps --name vidi-capacity-preflight admin python -m app.database_capacity')
+    # Drain the piped Compose config like the real gate does; exiting early
+    # breaks the writer's pipe and fails the deploy under pipefail.
+    cat >/dev/null
+    ;;
   'compose -f docker-compose.yml config --format json')
     printf '{"services":{"relay":{"environment":{"DATABASE_URL":"postgres://fixture"},"ports":[{"host_ip":"192.0.2.10","target":8443,"protocol":"udp"}],"volumes":[{"type":"bind","target":"/run/relay-tls"},{"type":"bind","target":"/run/relay-auth"}]}}}\n'
     ;;

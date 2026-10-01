@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 
 MAX_LOCK_IMAGE_BYTES = 5 * 1024 * 1024
 CLOUDINARY_LOCK_IMAGE_NAMESPACE = "vidi/lock-images"
+CLOUDINARY_BRANDING_IMAGE_NAMESPACE = "vidi/branding"
 
 
 class LockImageValidationError(ValueError):
@@ -72,13 +73,14 @@ def _cloudinary_upload_options(
     cloud_name: str,
     api_key: str,
     api_secret: str,
+    namespace: str = CLOUDINARY_LOCK_IMAGE_NAMESPACE,
 ) -> dict[str, Any]:
     """Build authenticated upload options with a server-generated public ID."""
     return {
         "cloud_name": cloud_name,
         "api_key": api_key,
         "api_secret": api_secret,
-        "public_id": f"{CLOUDINARY_LOCK_IMAGE_NAMESPACE}/{uuid.uuid4()}",
+        "public_id": f"{namespace}/{uuid.uuid4()}",
         "resource_type": "image",
         "overwrite": False,
         "use_filename": False,
@@ -123,7 +125,11 @@ async def _upload_to_cloudinary(
     )
 
 
-async def upload_lock_image(file: BinaryIO, _filename: str | None = None) -> str:
+async def upload_lock_image(
+    file: BinaryIO,
+    _filename: str | None = None,
+    namespace: str = CLOUDINARY_LOCK_IMAGE_NAMESPACE,
+) -> str:
     """Validate, upload to Cloudinary, and return its HTTPS secure_url.
 
     The filename is intentionally ignored. The Cloudinary public ID is generated
@@ -141,7 +147,7 @@ async def upload_lock_image(file: BinaryIO, _filename: str | None = None) -> str
 
     content, _extension, _content_type = validated
     cloud_name, api_key, api_secret = _cloudinary_storage_config()
-    options = _cloudinary_upload_options(cloud_name, api_key, api_secret)
+    options = _cloudinary_upload_options(cloud_name, api_key, api_secret, namespace)
 
     try:
         upload_result = await _upload_to_cloudinary(content, options)

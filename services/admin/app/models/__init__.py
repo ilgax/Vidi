@@ -50,6 +50,7 @@ from app.models.screen_time import ScreenTimeEntry, ScreenTimeRequest
 from app.models.student_group import StudentGroup, StudentGroupMember
 from app.models.student_transfer import StudentTransfer
 from app.models.system_setting import SystemSetting
+from app.models.teacher_branding import TeacherBranding
 from app.models.user import User
 from app.models.user_fcm_token import UserFcmToken
 
@@ -95,6 +96,7 @@ __all__ = [
     "StudentGroupMember",
     "StudentTransfer",
     "SystemSetting",
+    "TeacherBranding",
     "User",
     "UserFcmToken",
 ]

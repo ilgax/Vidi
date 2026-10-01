@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- School's launcher icon, unchanged from the build that bundled it as
+     the app icon. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:bottom="18dp"
+        android:left="14dp"
+        android:right="14dp"
+        android:top="10dp">
+        <bitmap
+            android:gravity="fill"
+            android:src="@drawable/launcher_school" />
+    </item>
+</layer-list>

@@ -1186,6 +1186,47 @@
       "not_found": "Bu geçiş anahtarı artık mevcut değil. Pencereyi kapatıp listeyi yenileyin.",
       "action_error": "Geçiş anahtarları güncellenemedi. Lütfen tekrar deneyin."
     },
+    "branding": {
+      "title": "Uygulama markası",
+      "description": "Öğrencilerinizin cihazlarında uygulamanın varsayılanları yerine gösterilen görseller. Değişiklikler cihazların bir sonraki bağlantısında uygulanır.",
+      "loading": "Marka ayarları yükleniyor…",
+      "err_load": "Marka ayarları yüklenemedi.",
+      "retry": "Tekrar dene",
+      "app_default": "Uygulama varsayılanı",
+      "home_image": {
+        "title": "Ana ekran görseli",
+        "help": "Android uygulamasının ana ekranında gösterilir."
+      },
+      "lock_image": {
+        "title": "Varsayılan kilit görseli",
+        "help": "Kilitte ayrıca bir görsel seçilmediğinde kilitli Android cihazda gösterilir. Tek bir kilit için seçtiğiniz görsel her zaman önceliklidir."
+      },
+      "app_block_image": {
+        "title": "Uygulama engelleme görseli",
+        "help": "Android'de engellediğiniz bir uygulamanın üzerinde gösterilir."
+      },
+      "btn_upload": "Görsel yükle",
+      "btn_replace": "Değiştir",
+      "btn_uploading": "Yükleniyor…",
+      "btn_reset": "Varsayılanı kullan",
+      "formats": "PNG, JPEG, GIF veya WebP, en fazla 5 MiB. Dikey görseller en iyi sonucu verir.",
+      "msg_saved": "Marka görseli kaydedildi.",
+      "msg_reset": "Varsayılan görsel geri yüklendi.",
+      "err_invalid": "Dosya, en fazla 5 MiB boyutunda desteklenen bir görsel olmalıdır.",
+      "err_upload": "Görsel yüklenemedi.",
+      "err_reset": "Varsayılan görsel geri yüklenemedi.",
+      "launcher": {
+        "title": "Uygulama simgesi",
+        "default": "Öğrenci cihazlarında Vidi simgesi gösterilir.",
+        "custom": "Öğrenci cihazlarında Android uygulamasına eklenmiş “{key}” simgesi gösterilir.",
+        "key_label": "Simge anahtarı",
+        "key_placeholder": "ör. school",
+        "btn_save": "Simgeyi kullan",
+        "dev_help": "Yalnızca geliştiriciler. Yayımlanan Android uygulamasına eklenmiş bir simgenin anahtarını girin; eski sürümdeki cihazlar Vidi simgesini göstermeye devam eder.",
+        "msg_saved": "Uygulama simgesi kaydedildi.",
+        "err_save": "Uygulama simgesi kaydedilemedi."
+      }
+    },
     "language": {
       "title": "Dil",
       "description": "Vidi panelinde kullanılacak dili seçin."
