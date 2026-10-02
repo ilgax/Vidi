@@ -13,8 +13,8 @@
  * If any of these are missing the module silently disables itself.
  */
 
-import { initializeApp, type FirebaseApp } from 'firebase/app'
-import { deleteToken, getMessaging, getToken, onMessage, type Messaging } from 'firebase/messaging'
+import { initializeApp, type FirebaseApp } from '@firebase/app'
+import { deleteToken, getMessaging, getToken, onMessage, type Messaging } from '@firebase/messaging'
 
 const {
   VITE_FIREBASE_API_KEY,
