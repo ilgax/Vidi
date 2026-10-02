@@ -130,6 +130,23 @@ func TestStoreCache_CappedTTL(t *testing.T) {
 	}
 }
 
+func TestStoreCache_OwnsData(t *testing.T) {
+	cacheMu.Lock()
+	cache = make(map[string]cEntry)
+	cacheMu.Unlock()
+
+	// handleDoH packs the upstream reply after caching it, and Pack reuses
+	// the message buffer in place.
+	reply := []byte("upstream-reply")
+	storeCache("owned", reply, time.Minute)
+	copy(reply, "repacked-bytes")
+
+	data, _, ok := lookupCache("owned")
+	if !ok || string(data) != "upstream-reply" {
+		t.Fatalf("cached response changed with the caller's buffer: %q", data)
+	}
+}
+
 func TestQueueLog_NotShuttingDown(t *testing.T) {
 	isShuttingDown.Store(false)
 	// queueLog sends to logChan which has capacity 1000

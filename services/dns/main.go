@@ -393,6 +393,9 @@ func storeCache(key string, data []byte, ttl time.Duration) {
 	if ttl > maxCacheTTL {
 		ttl = maxCacheTTL
 	}
+	// The caller's message keeps using its buffer: dns.Msg.Pack rewrites Data
+	// in place, so the cache must own an independent copy.
+	data = append([]byte(nil), data...)
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
 
