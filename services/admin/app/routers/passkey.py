@@ -253,7 +253,10 @@ def _get_rp_params() -> tuple[str, str]:
 def _android_cert_fingerprints() -> list[str]:
     """Return configured signing fingerprints as normalized uppercase hex."""
     fingerprints: list[str] = []
-    for raw in (settings.ANDROID_RELEASE_CERT_SHA256,):
+    for raw in (
+        settings.ANDROID_RELEASE_CERT_SHA256,
+        settings.ANDROID_PLAY_APP_SIGNING_CERT_SHA256,
+    ):
         compact = raw.replace(":", "").replace(" ", "").strip().upper()
         if not compact:
             continue

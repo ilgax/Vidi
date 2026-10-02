@@ -140,6 +140,27 @@ def test_android_app_origin_uses_signing_certificate_hash(monkeypatch):
     assert origins[0] == "android:apk-key-hash:" + ("A" * 43)
 
 
+def test_android_trust_includes_direct_and_play_signing_certificates(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "ANDROID_RELEASE_CERT_SHA256", "00:" * 31 + "00")
+    monkeypatch.setattr(settings, "ANDROID_PLAY_APP_SIGNING_CERT_SHA256", "ff" * 32)
+
+    assert _android_app_origins() == [
+        "android:apk-key-hash:" + ("A" * 43),
+        "android:apk-key-hash:" + ("_" * 42) + "8",
+    ]
+
+
+def test_android_trust_deduplicates_identical_signing_certificates(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "ANDROID_RELEASE_CERT_SHA256", "AB:" * 31 + "AB")
+    monkeypatch.setattr(settings, "ANDROID_PLAY_APP_SIGNING_CERT_SHA256", "ab" * 32)
+
+    assert len(_android_app_origins()) == 1
+
+
 @pytest.mark.asyncio
 async def test_devportal_passkey_only_verifies_dev_role(monkeypatch):
     monkeypatch.setattr("app.routers.passkey.settings.INTERNAL_API_KEY", "internal-test")

@@ -92,7 +92,10 @@ production server's `/opt/vidi/.env` as `ANDROID_RELEASE_CERT_SHA256`. It is a
 public certificate fingerprint, not private key material. Admin uses it to
 publish the RP domain's Digital Asset Links statement and to derive the only
 accepted release-app WebAuthn origin. Keep it identical to the repository secret
-used by the signed-APK verification job. Use a separate RP and runtime for debug
+used by the signed-APK verification job. Play Store installs are signed with
+Play's app-signing key instead, so also set `ANDROID_PLAY_APP_SIGNING_CERT_SHA256`
+to the SHA-256 shown under Play Console > Test and release > App integrity >
+App signing key certificate. Use a separate RP and runtime for debug
 signing identities; never add them to production. See
 [Developer controls](developer-controls.md) for app association and migration details.
 
