@@ -31,9 +31,9 @@
 
     <template v-else>
       <div class="overview-stats">
-        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.students') }}<UiIcon name="people" /></div><strong>{{ studentCount?.toLocaleString() ?? '—' }}</strong><span class="stat-footnote">{{ $t('console.student_directory') }}<UiIcon name="arrow" /></span></RouterLink>
-        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.devices') }}<UiIcon name="device" /></div><strong>{{ deviceCount?.toLocaleString() ?? '—' }}</strong><span class="stat-footnote">{{ $t('console.across_workspace') }}<UiIcon name="arrow" /></span></RouterLink>
-        <RouterLink to="/alerts" class="overview-stat"><div class="stat-label">{{ $t('incidents.attention') }}<UiIcon name="bell" /></div><strong :class="{ 'text-amber-600 dark:text-amber-300': (alertCount ?? 0) > 0 }">{{ alertCount?.toLocaleString() ?? $t('app.not_available') }}</strong><span class="stat-footnote">{{ $t('console.open_attention') }}<UiIcon name="arrow" /></span></RouterLink>
+        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.students') }}<UiIcon name="people" /></div><strong>{{ studentCount?.toLocaleString() ?? '—' }}</strong><span class="stat-footnote stat-link"><UiIcon name="arrow" /></span></RouterLink>
+        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.devices') }}<UiIcon name="device" /></div><strong>{{ deviceCount?.toLocaleString() ?? '—' }}</strong><span class="stat-footnote stat-link"><UiIcon name="arrow" /></span></RouterLink>
+        <RouterLink to="/alerts" class="overview-stat"><div class="stat-label">{{ $t('incidents.attention') }}<UiIcon name="bell" /></div><strong :class="{ 'text-amber-600 dark:text-amber-300': (alertCount ?? 0) > 0 }">{{ alertCount?.toLocaleString() ?? $t('app.not_available') }}</strong><span class="stat-footnote stat-link"><UiIcon name="arrow" /></span></RouterLink>
         <div class="overview-stat"><div class="stat-label">{{ $t('console.dns_queries') }}<UiIcon name="globe" /></div><strong>{{ dnsTotal?.toLocaleString() ?? $t('app.not_available') }}</strong><span class="stat-footnote">{{ $t(dnsWindowLabel) }} · {{ dnsBlocked?.toLocaleString() ?? $t('app.not_available') }} {{ $t('home.analytics.blocked').toLocaleLowerCase() }}</span></div>
       </div>
 

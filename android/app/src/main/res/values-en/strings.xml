@@ -75,7 +75,6 @@
     <string name="enrollment_token">Code</string>
     <string name="enroll">Connect</string>
 
-    <!-- Extracted Hardcoded Strings -->
     <string name="device_admin_declined">Warning: Device Admin declined.</string>
     <string name="device_admin_explanation">Please enable Device Admin to prevent accidental app removal.</string>
     <string name="error_unknown">Unknown</string>

@@ -28,7 +28,6 @@ func isStudentInActiveHours(ctx context.Context, studentID uuid.UUID) (bool, err
 }
 
 func isStudentInActiveHoursAt(ctx context.Context, studentID uuid.UUID, now time.Time) (bool, error) {
-	// Query schedules for this student
 	rows, err := dbForContext(ctx).Query(ctx, "SELECT days_of_week, date '2000-01-01' + start_time, date '2000-01-01' + end_time, timezone FROM schedules WHERE student_id = $1", studentID)
 	if err != nil {
 		return false, err
@@ -47,13 +46,11 @@ func isStudentInActiveHoursAt(ctx context.Context, studentID uuid.UUID, now time
 			return false, err
 		}
 
-		// Load timezone
 		loc, err := time.LoadLocation(tzStr)
 		if err != nil {
 			loc = time.UTC
 		}
 
-		// Get local time for student
 		localNow := now.In(loc)
 
 		if scheduleActiveAt(localNow, days, startTime, endTime) {

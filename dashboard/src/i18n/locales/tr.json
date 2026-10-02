@@ -31,29 +31,21 @@
     "device_details": "Cihaz ayrıntıları",
     "student_details": "Öğrenci ayrıntıları",
     "workspace_at_a_glance": "BİR BAKIŞTA ÇALIŞMA ALANINIZ",
-    "overview_description": "Cihazlarınızı, ağınızı ve dikkat gerektiren durumları bir arada görün.",
     "manage_students": "Öğrenciler",
     "enroll_device": "Cihaz ekle",
-    "student_directory": "Tüm öğrenciler",
-    "across_workspace": "Telefon ve tabletler",
-    "open_attention": "Neler bekliyor, görün",
     "dns_queries": "Web istekleri",
     "priority_queue": "ÖNCELİKLİ DURUMLAR",
     "all_caught_up": "Her şey yolunda",
     "review_alerts": "Tüm uyarılar",
     "people_and_devices": "KİŞİLER VE CİHAZLAR",
-    "students_description": "Öğrencilerinizi yönetin, grupları düzenleyin ve cihazlarını inceleyin.",
     "monitor_and_respond": "İZLE VE MÜDAHALE ET",
     "more_filters": "Diğer filtreler",
     "login_headline": "Netlik.\nKontrol.\nİçiniz rahat.",
-    "login_description": "Öğrencileriniz, cihazlarınız ve ağınız. Önemli olanı görmek ve güvenle harekete geçmek için tek bir çalışma alanı.",
     "login_footer": "Daha odaklı bir öğrenme ortamı için tasarlandı.",
     "welcome_back": "Tekrar hoş geldiniz",
     "add_student": "Öğrenci ekle",
     "connect_devices": "CİHAZLARI BAĞLA",
-    "enrollment_description": "Güvenli kayıt kodları oluşturun ve cihazları çalışma alanınıza ekleyin.",
     "network_and_access": "AĞ VE ERİŞİM",
-    "controls_description": "Kategori politikaları, alan adı kuralları ve uygulama kontrolleriyle erişimi yönetin.",
     "greeting_morning": "Günaydın",
     "greeting_afternoon": "İyi günler",
     "greeting_evening": "İyi akşamlar",
@@ -139,7 +131,6 @@
   },
   "web_activity": {
     "title": "Web etkinliği",
-    "description": "Burada yalnızca güvenle gözlemlenen web sitesi ziyaretleri gösterilir.",
     "supported_android_note": "Yalnızca desteklenen Android cihazlardan doğrulanan etkinlik gösterilir.",
     "visited": "{time} · {browser}",
     "empty": "Bu dönemde doğrulanmış web etkinliği yok.",
@@ -182,7 +173,6 @@
   },
   "media_activity": {
     "title": "Medya",
-    "description": "Hesap geçmişi değil, bu cihazda gözlemlenen oynatma.",
     "total_label": "Toplam medya süresi",
     "played": "{duration} oynatıldı",
     "untitled": "Medya oynatma",
@@ -267,7 +257,6 @@
       "clear_selection": "Seçimi temizle",
       "category_tooltip": "{category}: öğrenci başına {duration} ({percent})",
       "title": "Ekran süresi",
-      "description": "Öğrenci başına ortalama günlük ekran süresi.",
       "average": "öğrenci başına",
       "today": "bugün",
       "chart_label": "Öğrenci başına ortalama ekran süresi: {duration}",
@@ -308,10 +297,8 @@
       "blocked": "Engellendi",
       "all": "Tümü",
       "breakdown": "Engel dağılımı",
-      "breakdown_description": "Her engellenen sorgu bir kez; birincil kategori, manuel kural veya diğer meta veriler olarak sayılır.",
       "breakdown_chart_label": "Kategoriye göre engellenen DNS sorguları",
       "top_domains": "En çok ziyaret edilen siteler",
-      "top_domains_description": "En çok sorgulanan alan adları ve tüm sorgular içindeki payları.",
       "manual": "Manuel kural",
       "other": "Diğer",
       "active_filter": "Canlı kayıtlar filtreleniyor",
@@ -442,7 +429,6 @@
       "add_manual": "Uygulama ekle",
       "invalid_package": "Geçerli bir Android paket adı girin.",
       "invalid_identifier": "Seçili platform için geçerli bir uygulama kimliği girin.",
-      "inheritance_help": "Kurallar alan bazında cihaz, öğrenci ve öğretmen sırasıyla çözülür. Devral daha geniş değeri korur; Kapalı açık bir geçersiz kılmadır.",
       "observed": "Gözlemlendi",
       "manual": "Elle eklenen",
       "empty": "Bu kapsamla eşleşen gözlemlenmiş uygulama yok.",
@@ -489,7 +475,6 @@
       "err_load": "Uygulama engelleme politikası yüklenemedi.",
       "err_update": "Uygulama engelleme politikası güncellenemedi."
     },
-    "domain_help": "En uzun eşleşen açık izin veya engelleme kuralı kategori filtresini geçersiz kılar. Aynı özgüllükte öğrenci kuralı önceliklidir.",
     "actions": {
       "block": "Engelle",
       "allow": "İzin ver"
@@ -500,7 +485,6 @@
       "global_setting": "Öğretmen geneli ayarı",
       "global_value": "Genel",
       "developer_override": "Geliştirici ayarı: {mode}. Öğretmen ayarlarından önce uygulanır.",
-      "help": "Bir kategoriyi açtığınızda bu siteler öğrencilerin cihazlarında engellenir.",
       "dataset": "Veri kümesi {version} · revizyon {revision}",
       "domains": "alan adı",
       "err_load": "Kategori politikaları yüklenemedi.",
@@ -796,7 +780,6 @@
     },
     "integrity": {
       "title": "Bütünlük",
-      "description": "Sunucuda doğrulanan Google Play Integrity durumu. Bu, uygulamanın kendisinin bildirdiği koruma durumundan ayrı bir güven sinyalidir.",
       "never_ran": "Bu cihaz için henüz bütünlük doğrulaması kaydedilmedi.",
       "app_label": "Uygulama doğrulaması",
       "device_label": "Cihaz güveni",
@@ -1156,11 +1139,9 @@
     "passkey": {
       "title": "Geçiş Anahtarları",
       "domain_label": "Geçiş anahtarı alan adı",
-      "domain_help": "Bu geçiş anahtarları {host} alan adına bağlıdır.",
       "domain_other_origin": "Geçiş anahtarları yalnızca {host} üzerinde eklenebilir. Yeni bir geçiş anahtarı kaydetmek için o adresi açın.",
       "manage_on_domain": "{host} üzerinde geçiş anahtarlarını yönet",
       "registered": "Geçiş Anahtarı Kayıtlı",
-      "description": "Bu cihazda şifresiz giriş yapabilirsiniz.",
       "btn_removing": "Kaldırılıyor…",
       "btn_remove": "Kaldır",
       "no_passkey": "Kayıtlı geçiş anahtarı yok. Cihazınızın biyometrik doğrulamasını (parmak izi, yüz tanıma) veya PIN kodunu kullanarak güvenli giriş yapmak için bir tane ekleyin.",
@@ -1188,22 +1169,20 @@
     },
     "branding": {
       "title": "Uygulama markası",
-      "description": "Öğrencilerinizin cihazlarında uygulamanın varsayılanları yerine gösterilen görseller. Değişiklikler cihazların bir sonraki bağlantısında uygulanır.",
+      "description": "Değişiklikler cihazların bir sonraki bağlantısında uygulanır.",
       "loading": "Marka ayarları yükleniyor…",
       "err_load": "Marka ayarları yüklenemedi.",
       "retry": "Tekrar dene",
       "app_default": "Uygulama varsayılanı",
       "home_image": {
-        "title": "Ana ekran görseli",
-        "help": "Android uygulamasının ana ekranında gösterilir."
+        "title": "Ana ekran görseli"
       },
       "lock_image": {
         "title": "Varsayılan kilit görseli",
-        "help": "Kilitte ayrıca bir görsel seçilmediğinde kilitli Android cihazda gösterilir. Tek bir kilit için seçtiğiniz görsel her zaman önceliklidir."
+        "help": "Kilitte ayrıca bir görsel seçilmediğinde kullanılır."
       },
       "app_block_image": {
-        "title": "Uygulama engelleme görseli",
-        "help": "Android'de engellediğiniz bir uygulamanın üzerinde gösterilir."
+        "title": "Uygulama engelleme görseli"
       },
       "btn_upload": "Görsel yükle",
       "btn_replace": "Değiştir",
@@ -1228,8 +1207,7 @@
       }
     },
     "language": {
-      "title": "Dil",
-      "description": "Vidi panelinde kullanılacak dili seçin."
+      "title": "Dil"
     },
     "script": {
       "msg_saved": "Değişiklikler kaydedildi.",
@@ -1246,7 +1224,6 @@
   },
   "user_switch": {
     "title": "Kullanıcı geçişi izleme",
-    "scope": "Vidi etkin izlemesi çalışırken en iyi çabayla algılanır. Kullanıcı kimliği veya hesap sayısı toplanmaz.",
     "states": {
       "active": "Başka bir kullanıcı etkin",
       "returned": "İzlenen kullanıcı geri döndü",
@@ -1365,7 +1342,6 @@
     "seconds": "{count} saniye",
     "title": "Uyarılar",
     "system": "Sistem Uyarıları",
-    "intro": "İlgilenilmesi gereken durumları ve izleme geçmişini görün.",
     "system_intro": "Sistem sorunları, güncel kullanıcı etkisi ve kurtarma bilgileri.",
     "attention": "İlgilenilmesi Gerekenler",
     "activity": "Tüm Etkinlikler",
@@ -2189,7 +2165,6 @@
       "network": "Ağ koruması"
     },
     "explanations": {
-      "healthy": "Gerekli koruma kontrolleri etkin.",
       "device": "Koruma için ilgilenilmesi gerekiyor. Bu cihazdaki bir bileşen kontrol edilmeli.",
       "vidi": "Koruma geçici olarak kullanılamıyor. Vidi şu anda tüm koruma kontrollerini doğrulayamıyor; sorunun kaynağı olarak cihaz belirlenmedi.",
       "offline": "Canlı koruma durumu doğrulanamıyor. Cihaz çevrimdışı olabilir veya yeterli güncel bilgi göndermemiş olabilir."

@@ -246,9 +246,10 @@ describe('teacher protection language and recovery actions', () => {
       expect(wrapper.text()).toContain(
         en.device_ia.classifications[classification],
       )
-      expect(wrapper.text()).toContain(
-        en.device_ia.explanations[classification],
-      )
+      if (classification !== 'healthy')
+        expect(wrapper.text()).toContain(
+          en.device_ia.explanations[classification],
+        )
       expect(wrapper.text()).not.toMatch(
         /Student issue|relay_health_timeout|certificate|CONNECT/,
       )

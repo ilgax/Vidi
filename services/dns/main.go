@@ -686,7 +686,6 @@ func startDnsLogStream() {
 				continue
 			}
 
-			// Send auth frame
 			authReq := map[string]string{"api_key": apiKey}
 			if err := conn.WriteJSON(authReq); err != nil {
 				slog.Error("dns stream: auth failed", "err", err)
@@ -1546,7 +1545,6 @@ func main() {
 		})
 	})
 
-	// Wrap with security headers middleware
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")

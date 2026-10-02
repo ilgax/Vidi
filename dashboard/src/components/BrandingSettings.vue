@@ -22,7 +22,7 @@
         <div class="flex min-w-0 flex-1 flex-col gap-3">
           <div class="space-y-1">
             <p class="text-sm font-semibold text-slate-900 dark:text-slate-100">{{ t(`account.branding.${slot.key}.title`) }}</p>
-            <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{{ t(`account.branding.${slot.key}.help`) }}</p>
+            <p v-if="te(`account.branding.${slot.key}.help`)" class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{{ t(`account.branding.${slot.key}.help`) }}</p>
           </div>
           <input :ref="el => (inputs[slot.kind] = el as HTMLInputElement | null)" type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="hidden" :aria-label="t(`account.branding.${slot.key}.title`)" @change="upload(slot.kind, $event)" />
           <div class="mt-auto flex flex-wrap gap-2">
@@ -70,7 +70,7 @@ const slots: { kind: BrandingKind; key: string; field: BrandingField }[] = [
   { kind: 'app-block-image', key: 'app_block_image', field: 'app_block_image_url' },
 ]
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const toast = useToast()
 const branding = reactive<Branding>({ home_image_url: null, lock_image_url: null, app_block_image_url: null, launcher_icon: null })
 const auth = useAuthStore()

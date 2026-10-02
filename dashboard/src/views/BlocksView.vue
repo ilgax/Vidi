@@ -26,7 +26,6 @@
             {{ $t('blocks.categories.dataset', { version: categories[0].dataset.version, revision: categories[0].dataset.revision.slice(0, 12) }) }}
           </p>
         </div>
-        <p class="text-sm text-slate-500 dark:text-slate-400">{{ $t('blocks.categories.help') }}</p>
       </section>
 
       <div v-if="categoryLoading" class="space-y-3">
@@ -67,7 +66,6 @@
             {{ adding ? $t('blocks.btn.adding') : $t(`blocks.btn.${newAction}`) }}
           </button>
         </div>
-        <p class="text-xs text-slate-400">{{ $t('blocks.domain_help') }}</p>
         <p v-if="addError" class="text-sm font-medium text-rose-600 dark:text-rose-400">{{ addError }}</p>
       </div>
 

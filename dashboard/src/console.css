@@ -193,6 +193,7 @@ a.overview-stat:hover { transform: translateY(-3px); box-shadow: var(--lift-shad
 .stat-label .ui-icon { width: 22px; height: 22px; padding: 0; color: var(--accent); opacity: .8; }
 .overview-stat > strong { display: block; font-family: var(--font-display); font-size: 44px; font-weight: 420; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; margin: 10px 0 8px; }
 .stat-footnote { display: flex; align-items: center; justify-content: space-between; font-size: 14px; color: var(--muted); gap: 6px; }
+.stat-link { justify-content: flex-end; }
 .stat-footnote .ui-icon { width: 17px; height: 17px; transition: transform .35s var(--ease); }
 a.overview-stat:hover .stat-footnote .ui-icon { transform: translateX(4px); color: var(--accent); }
 .overview-primary-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start; }

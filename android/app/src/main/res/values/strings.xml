@@ -75,7 +75,6 @@
     <string name="enrollment_token">Kod</string>
     <string name="enroll">Bağlan</string>
 
-    <!-- Extracted Hardcoded Strings -->
     <string name="device_admin_declined">Uyarı: Cihaz Yöneticisi reddedildi.</string>
     <string name="device_admin_explanation">Yanlışlıkla uygulama silinmesini önlemek için lütfen Cihaz Yöneticisini etkinleştirin.</string>
     <string name="error_unknown">Bilinmiyor</string>

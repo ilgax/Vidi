@@ -1,5 +1,4 @@
 <template>
-  <!-- Remote management -->
   <section
     class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
   >
@@ -20,9 +19,6 @@
         >{{ $t('device_detail.remote.locked') }}</span
       >
     </div>
-    <p v-if="device.platform === 'android'" class="mt-2 text-xs text-slate-500">
-      {{ $t('secure_lock.health_explanation') }}
-    </p>
     <template
       v-if="
         device.locked_until &&

@@ -3,7 +3,6 @@
     <div class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
       <div>
         <h2 class="compact-heading">{{ $t('media_activity.title') }}</h2>
-        <p class="mt-1 text-xs text-slate-400">{{ $t('media_activity.description') }}</p>
       </div>
       <span v-if="expanded" class="text-xs text-slate-400">{{ $t('media_activity.loaded_count', { count: activities.length }) }}</span>
     </div>

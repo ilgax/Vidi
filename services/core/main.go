@@ -131,7 +131,6 @@ func main() {
 		}
 	}
 
-	// Background workers context
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 
 	if err := api.ActivateIncidents(bgCtx); err != nil {

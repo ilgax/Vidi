@@ -52,12 +52,10 @@ func VerifyDeviceToken(tokenStr, primarySecret, fallbackSecret string) (uuid.UUI
 
 	msg := fmt.Sprintf("%s.%s", prefix, deviceIDStr)
 
-	// Check primary secret
 	if checkMAC(msg, signature, primarySecret) {
 		return uid, nil
 	}
 
-	// Check fallback secret
 	if fallbackSecret != "" && checkMAC(msg, signature, fallbackSecret) {
 		return uid, nil
 	}

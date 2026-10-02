@@ -153,12 +153,6 @@
                 · {{ relative(appsSummary.refreshed_at) }}</span
               >
             </p>
-            <p
-              v-if="device.platform === 'android'"
-              class="mt-1 text-xs text-slate-500"
-            >
-              {{ t('device_ia.android_apps') }}
-            </p>
           </section>
         </template>
         <template v-else-if="activeTab === 'apps'">

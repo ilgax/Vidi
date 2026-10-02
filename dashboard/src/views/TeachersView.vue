@@ -45,7 +45,6 @@
         </table>
       </div>
 
-      <!-- Pagination -->
       <div v-if="teachers.length > PAGE_SIZE" class="flex items-center justify-between text-sm text-slate-500 dark:text-slate-400 px-1 pt-2">
         <span>{{ $t('teachers.pagination', { start: page * PAGE_SIZE + 1, end: Math.min((page + 1) * PAGE_SIZE, teachers.length), total: teachers.length }) }}</span>
         <div class="flex gap-2">
@@ -55,7 +54,6 @@
       </div>
     </template>
 
-    <!-- Create modal -->
     <div v-if="showCreate" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
       <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xl p-6 w-full max-w-sm space-y-5">
         <h3 class="font-semibold text-lg text-slate-900 dark:text-white tracking-tight">{{ $t('teachers.modal.new.title') }}</h3>
@@ -81,7 +79,6 @@
       </div>
     </div>
 
-    <!-- Edit modal -->
     <div v-if="showEdit && editTarget" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
       <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xl p-6 w-full max-w-sm space-y-5">
         <h3 class="font-semibold text-lg text-slate-900 dark:text-white tracking-tight">{{ $t('teachers.modal.edit.title', { name: displayName(editTarget) }) }}</h3>
@@ -107,7 +104,6 @@
       </div>
     </div>
 
-    <!-- Activity modal -->
     <div v-if="showActivity && activityTarget" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
       <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xl p-6 w-full max-w-lg space-y-5">
         <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
