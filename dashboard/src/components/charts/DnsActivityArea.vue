@@ -1,7 +1,6 @@
 <template>
   <div
-    ref="chartContainer"
-    class="relative"
+    class="relative flex flex-col"
     :data-reduced-motion="reducedMotion ? 'true' : 'false'"
   >
     <div class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium">
@@ -33,137 +32,139 @@
       </button>
     </div>
 
-    <svg
-      class="block h-60 w-full overflow-visible"
-      :viewBox="`0 0 ${chartWidth} 236`"
-      role="group"
-      :aria-labelledby="`${titleId} ${descriptionId}`"
-    >
-      <title :id="titleId">{{ labels.title }}</title>
-      <desc :id="descriptionId">{{ labels.description }}</desc>
-      <defs>
-        <linearGradient :id="allowedGradientId" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#3f7a5d" stop-opacity="0.36" />
-          <stop offset="100%" stop-color="#3f7a5d" stop-opacity="0.04" />
-        </linearGradient>
-        <linearGradient :id="blockedGradientId" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#c0604f" stop-opacity="0.3" />
-          <stop offset="100%" stop-color="#c0604f" stop-opacity="0.04" />
-        </linearGradient>
-      </defs>
-      <g v-if="hasActivity">
-        <path class="chart-area" :d="geometry.allowedArea" :fill="`url(#${allowedGradientId})`" pointer-events="none" />
-        <path class="chart-area" :d="geometry.blockedArea" :fill="`url(#${blockedGradientId})`" pointer-events="none" />
-        <line
-          v-for="tick in geometry.ticks"
-          :key="`grid-${tick.value}`"
-          x1="36"
-          :x2="chartWidth - 18"
-          :y1="tick.y"
-          :y2="tick.y"
-          class="stroke-slate-200 dark:stroke-slate-700/70"
-          stroke-dasharray="3 5"
-        />
-        <text
-          v-for="tick in geometry.ticks"
-          :key="`label-${tick.value}`"
-          x="30"
-          :y="tick.y + 3"
-          text-anchor="end"
-          class="fill-slate-500 text-[12px] dark:fill-slate-400"
-        >{{ formatAxisValue(tick.value) }}</text>
-
-        <path
-          :d="geometry.allowedLine"
-          fill="none"
-          stroke="#3f7a5d"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          stroke-width="2.25"
-          pathLength="1"
-          class="chart-line dark:stroke-brand-300"
-          :class="reducedMotion ? '' : 'transition-opacity duration-200'"
-        />
-        <path
-          :d="geometry.blockedLine"
-          fill="none"
-          stroke="#c0604f"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          stroke-width="2.25"
-          pathLength="1"
-          class="chart-line dark:stroke-rose-300"
-          :class="reducedMotion ? '' : 'transition-opacity duration-200'"
-        />
-
-        <g v-for="point in geometry.points" :key="point.index">
-          <rect
-            :x="bucketHitX(point.index)"
-            y="18"
-            :width="bucketHitWidth(point.index)"
-            height="186"
-            fill="transparent"
-            role="button"
-            tabindex="0"
-            class="dns-activity-hit cursor-pointer"
-            :aria-label="bucketLabel(point.index)"
-            :data-testid="`dns-activity-bucket-${point.index}`"
-            @mouseenter="showTooltip(point.index)"
-            @mouseleave="hideTooltip(point.index)"
-            @focus="showTooltip(point.index)"
-            @blur="hideTooltip(point.index)"
-            @keydown.enter.prevent="toggleTooltip(point.index)"
-            @keydown.space.prevent="toggleTooltip(point.index)"
-          />
-        </g>
-
-        <g v-if="tooltipPoint" data-testid="dns-activity-active-point" pointer-events="none">
+    <div ref="plotContainer" class="relative min-h-[188px] flex-1">
+      <svg
+        class="absolute inset-0 block h-full w-full overflow-visible"
+        :viewBox="`0 0 ${chartWidth} ${chartHeight}`"
+        role="group"
+        :aria-labelledby="`${titleId} ${descriptionId}`"
+      >
+        <title :id="titleId">{{ labels.title }}</title>
+        <desc :id="descriptionId">{{ labels.description }}</desc>
+        <defs>
+          <linearGradient :id="allowedGradientId" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#3f7a5d" stop-opacity="0.36" />
+            <stop offset="100%" stop-color="#3f7a5d" stop-opacity="0.04" />
+          </linearGradient>
+          <linearGradient :id="blockedGradientId" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#c0604f" stop-opacity="0.3" />
+            <stop offset="100%" stop-color="#c0604f" stop-opacity="0.04" />
+          </linearGradient>
+        </defs>
+        <g v-if="hasActivity">
+          <path class="chart-area" :d="geometry.allowedArea" :fill="`url(#${allowedGradientId})`" pointer-events="none" />
+          <path class="chart-area" :d="geometry.blockedArea" :fill="`url(#${blockedGradientId})`" pointer-events="none" />
           <line
-            :x1="tooltipPoint.x"
-            :x2="tooltipPoint.x"
-            y1="18"
-            y2="204"
-            class="stroke-slate-400/70 dark:stroke-slate-500/70"
-            stroke-dasharray="2 4"
+            v-for="tick in geometry.ticks"
+            :key="`grid-${tick.value}`"
+            x1="36"
+            :x2="chartWidth - 18"
+            :y1="tick.y"
+            :y2="tick.y"
+            class="stroke-slate-200 dark:stroke-slate-700/70"
+            stroke-dasharray="3 5"
           />
-          <circle
-            :cx="tooltipPoint.x"
-            :cy="activePointY"
-            r="4"
-            :class="activeSeries === 'blocked' ? 'fill-rose-500' : 'fill-brand-500'"
-            class="stroke-white dark:stroke-slate-900"
-            stroke-width="2"
+          <text
+            v-for="tick in geometry.ticks"
+            :key="`label-${tick.value}`"
+            x="30"
+            :y="tick.y + 3"
+            text-anchor="end"
+            class="fill-slate-500 text-[12px] dark:fill-slate-400"
+          >{{ formatAxisValue(tick.value) }}</text>
+
+          <path
+            :d="geometry.allowedLine"
+            fill="none"
+            stroke="#3f7a5d"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2.25"
+            pathLength="1"
+            class="chart-line dark:stroke-brand-300"
+            :class="reducedMotion ? '' : 'transition-opacity duration-200'"
           />
+          <path
+            :d="geometry.blockedLine"
+            fill="none"
+            stroke="#c0604f"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2.25"
+            pathLength="1"
+            class="chart-line dark:stroke-rose-300"
+            :class="reducedMotion ? '' : 'transition-opacity duration-200'"
+          />
+
+          <g v-for="point in geometry.points" :key="point.index">
+            <rect
+              :x="bucketHitX(point.index)"
+              y="18"
+              :width="bucketHitWidth(point.index)"
+              :height="plotHeight"
+              fill="transparent"
+              role="button"
+              tabindex="0"
+              class="dns-activity-hit cursor-pointer"
+              :aria-label="bucketLabel(point.index)"
+              :data-testid="`dns-activity-bucket-${point.index}`"
+              @mouseenter="showTooltip(point.index)"
+              @mouseleave="hideTooltip(point.index)"
+              @focus="showTooltip(point.index)"
+              @blur="hideTooltip(point.index)"
+              @keydown.enter.prevent="toggleTooltip(point.index)"
+              @keydown.space.prevent="toggleTooltip(point.index)"
+            />
+          </g>
+
+          <g v-if="tooltipPoint" data-testid="dns-activity-active-point" pointer-events="none">
+            <line
+              :x1="tooltipPoint.x"
+              :x2="tooltipPoint.x"
+              y1="18"
+              :y2="plotBottom"
+              class="stroke-slate-400/70 dark:stroke-slate-500/70"
+              stroke-dasharray="2 4"
+            />
+            <circle
+              :cx="tooltipPoint.x"
+              :cy="activePointY"
+              r="4"
+              :class="activeSeries === 'blocked' ? 'fill-rose-500' : 'fill-brand-500'"
+              class="stroke-white dark:stroke-slate-900"
+              stroke-width="2"
+            />
+          </g>
+
+          <text
+            v-for="index in tickIndexes"
+            :key="index"
+            :x="geometry.points[index]?.x"
+            :y="chartHeight - 12"
+            :text-anchor="index === 0 ? 'start' : index === activity.length - 1 ? 'end' : 'middle'"
+            class="fill-slate-500 text-[12px] dark:fill-slate-400"
+          >{{ formatTick(activity[index]?.start ?? '') }}</text>
         </g>
 
-        <text
-          v-for="index in tickIndexes"
-          :key="index"
-          :x="geometry.points[index]?.x"
-          y="224"
-          :text-anchor="index === 0 ? 'start' : index === activity.length - 1 ? 'end' : 'middle'"
-          class="fill-slate-500 text-[12px] dark:fill-slate-400"
-        >{{ formatTick(activity[index]?.start ?? '') }}</text>
-      </g>
+        <g v-else>
+          <rect x="36" y="18" :width="chartWidth - 54" :height="plotHeight" rx="8" class="fill-slate-50 dark:fill-slate-800/35" />
+          <text :x="chartWidth / 2" :y="18 + plotHeight / 2 + 4" text-anchor="middle" class="fill-slate-500 text-xs dark:fill-slate-400">{{ labels.empty }}</text>
+        </g>
 
-      <g v-else>
-        <rect x="36" y="18" :width="chartWidth - 54" height="186" rx="8" class="fill-slate-50 dark:fill-slate-800/35" />
-        <text :x="chartWidth / 2" y="115" text-anchor="middle" class="fill-slate-500 text-xs dark:fill-slate-400">{{ labels.empty }}</text>
-      </g>
-
-      <g v-if="hasActivity && tooltipPoint" role="tooltip" data-testid="dns-activity-tooltip">
-        <rect
-          :x="tooltipX"
-          :y="tooltipY"
-          :width="tooltipWidth"
-          height="42"
-          rx="8"
-          class="fill-slate-900/95 dark:fill-slate-950"
-        />
-        <text :x="tooltipX + 10" :y="tooltipY + 17" class="fill-white text-[12px] font-medium">{{ formatTick(tooltipPoint.start) }}</text>
-        <text :x="tooltipX + 10" :y="tooltipY + 32" class="fill-slate-200 text-[12px]">{{ formatTooltip(tooltipPoint) }}</text>
-      </g>
-    </svg>
+        <g v-if="hasActivity && tooltipPoint" role="tooltip" data-testid="dns-activity-tooltip">
+          <rect
+            :x="tooltipX"
+            :y="tooltipY"
+            :width="tooltipWidth"
+            height="42"
+            rx="8"
+            class="fill-slate-900/95 dark:fill-slate-950"
+          />
+          <text :x="tooltipX + 10" :y="tooltipY + 17" class="fill-white text-[12px] font-medium">{{ formatTick(tooltipPoint.start) }}</text>
+          <text :x="tooltipX + 10" :y="tooltipY + 32" class="fill-slate-200 text-[12px]">{{ formatTooltip(tooltipPoint) }}</text>
+        </g>
+      </svg>
+    </div>
 
     <ul class="sr-only" :aria-label="labels.chartLabel">
       <li v-for="point in activity" :key="point.start">
@@ -207,21 +208,27 @@ const allowedGradientId = `dns-allowed-gradient-${instanceId}`
 const blockedGradientId = `dns-blocked-gradient-${instanceId}`
 const reducedMotion = useReducedMotion()
 const tooltipIndex = ref<number | null>(null)
-const chartContainer = ref<HTMLElement>()
+const plotContainer = ref<HTMLElement>()
 const chartWidth = ref(760)
+// Grows to fill the card; the floor matches the min-h-[188px] class on the plot container.
+const chartHeight = ref(188)
+const plotBottom = computed(() => chartHeight.value - 32)
+const plotHeight = computed(() => plotBottom.value - 18)
 let resizeObserver: ResizeObserver | undefined
 onMounted(() => {
-  if (!chartContainer.value) return
+  if (!plotContainer.value) return
   resizeObserver = new ResizeObserver(([entry]) => {
-    if (entry) chartWidth.value = Math.max(280, Math.round(entry.contentRect.width))
+    if (!entry) return
+    chartWidth.value = Math.max(280, Math.round(entry.contentRect.width))
+    chartHeight.value = Math.max(188, Math.round(entry.contentRect.height))
   })
-  resizeObserver.observe(chartContainer.value)
+  resizeObserver.observe(plotContainer.value)
 })
 onUnmounted(() => resizeObserver?.disconnect())
 
 const geometry = computed(() => buildActivityGeometry(props.activity, {
   width: chartWidth.value,
-  height: 236,
+  height: chartHeight.value,
   left: 36,
   right: 18,
   top: 18,

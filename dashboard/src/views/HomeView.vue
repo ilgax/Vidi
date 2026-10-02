@@ -42,7 +42,7 @@
       <p v-if="studentsResource.error.value || devicesResource.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('app.data_stale') }}</p>
       <p v-if="dnsIncomplete || dnsResource.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('home.analytics.incomplete') }}</p>
       <div class="overview-primary-grid">
-      <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900" :aria-busy="dnsRefreshing">
+      <section class="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900" :aria-busy="dnsRefreshing">
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div class="min-w-0">
             <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -63,8 +63,9 @@
             >{{ $t(option.labelKey) }}</button>
           </div>
         </div>
-        <div class="px-6 pb-6 pt-4">
+        <div class="flex flex-1 flex-col px-6 pb-6 pt-4">
           <DnsActivityArea
+            class="flex-1"
             :activity="displayedDnsActivity"
             :active-status="dnsStatusFilter"
             :labels="activityLabels"
