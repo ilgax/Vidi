@@ -32,11 +32,22 @@ import (
 
 // Invoked only by the production Alembic-chain fixture in Admin. Never uses
 // application DATABASE_URL or constructs replacement domain tables.
+// ensureTestSecret gives fixtures that sign with jwtSecret() a non-empty key;
+// Core never validates signatures made with an empty secret. A secret supplied
+// by an outer harness (for example the Admin migration suite) is kept.
+func ensureTestSecret(t *testing.T) {
+	t.Helper()
+	if os.Getenv("SECRET_KEY") == "" {
+		t.Setenv("SECRET_KEY", "core-fixture-secret-not-production")
+	}
+}
+
 func TestDeviceOperationsMigratedSchemaProbe(t *testing.T) {
 	dsn := os.Getenv("VIDI_DEVICE_OPERATIONS_PROBE")
 	if dsn == "" {
 		t.Skip("production-chain probe not configured")
 	}
+	ensureTestSecret(t)
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
 	require.NoError(t, err)

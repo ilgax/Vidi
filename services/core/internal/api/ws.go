@@ -70,6 +70,7 @@ type wsAuthFrame struct {
 type validatedJWT struct {
 	UserID      uuid.UUID
 	AuthVersion int
+	ExpiresAt   time.Time
 }
 
 type Hub struct {
@@ -346,32 +347,14 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		for {
 			select {
 			case <-ticker.C:
-				var isActive bool
-				var currentAuthVersion int
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				if err := db.Pool.QueryRow(ctx,
-					"SELECT is_active, auth_version FROM users WHERE id = $1", actorID,
-				).Scan(&isActive, &currentAuthVersion); err != nil || !isActive || currentAuthVersion != identity.AuthVersion {
-					cancel()
-					slog.Info("ws closing: actor account inactive or token stale", "actor_id", actorID)
+				reason := wsSessionInvalidReason(ctx, identity, role, teacherID, time.Now())
+				cancel()
+				if reason != "" {
+					slog.Info("ws closing: "+reason, "actor_id", actorID, "teacher_id", teacherID)
 					_ = conn.Close()
 					return
 				}
-				if teacherID != actorID {
-					var targetActive bool
-					var targetRole string
-					if err := db.Pool.QueryRow(ctx,
-						"SELECT is_active, role FROM users WHERE id = $1", teacherID,
-					).Scan(&targetActive, &targetRole); err != nil ||
-						!targetActive ||
-						(targetRole != "teacher") {
-						cancel()
-						slog.Info("ws closing: impersonation target unavailable", "teacher_id", teacherID)
-						_ = conn.Close()
-						return
-					}
-				}
-				cancel()
 				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
 					return
 				}
@@ -430,12 +413,18 @@ func jwtSecret() string {
 }
 
 func validateJWToken(tokenString string) (validatedJWT, error) {
+	secret := jwtSecret()
+	if secret == "" {
+		return validatedJWT{}, fmt.Errorf("signing secret not configured")
+	}
+	// Admin issues HS256 sessions that always carry exp; anything else is not
+	// one of ours.
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
-		return []byte(jwtSecret()), nil
-	})
+		return []byte(secret), nil
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired())
 	if err != nil || !token.Valid {
 		return validatedJWT{}, fmt.Errorf("invalid token")
 	}
@@ -460,5 +449,39 @@ func validateJWToken(tokenString string) (validatedJWT, error) {
 		return validatedJWT{}, fmt.Errorf("invalid auth version")
 	}
 
-	return validatedJWT{UserID: uid, AuthVersion: int(version)}, nil
+	expiresAt, err := claims.GetExpirationTime()
+	if err != nil || expiresAt == nil {
+		return validatedJWT{}, fmt.Errorf("missing exp claim")
+	}
+
+	return validatedJWT{UserID: uid, AuthVersion: int(version), ExpiresAt: expiresAt.Time}, nil
+}
+
+// wsSessionInvalidReason re-applies the connect-time checks to a long-lived
+// socket: the session token must not have expired, and the actor must still be
+// active with the same role and auth version. An impersonated teacher must
+// still be an active teacher. An empty result means the socket may stay open.
+func wsSessionInvalidReason(ctx context.Context, identity validatedJWT, role string, teacherID uuid.UUID, now time.Time) string {
+	if !now.Before(identity.ExpiresAt) {
+		return "session token expired"
+	}
+	var isActive bool
+	var currentRole string
+	var currentAuthVersion int
+	if err := db.Pool.QueryRow(ctx,
+		"SELECT is_active, role, auth_version FROM users WHERE id = $1", identity.UserID,
+	).Scan(&isActive, &currentRole, &currentAuthVersion); err != nil ||
+		!isActive || currentRole != role || currentAuthVersion != identity.AuthVersion {
+		return "actor account inactive, role changed or token stale"
+	}
+	if teacherID != identity.UserID {
+		var targetActive bool
+		var targetRole string
+		if err := db.Pool.QueryRow(ctx,
+			"SELECT is_active, role FROM users WHERE id = $1", teacherID,
+		).Scan(&targetActive, &targetRole); err != nil || !targetActive || targetRole != "teacher" {
+			return "impersonation target unavailable"
+		}
+	}
+	return ""
 }

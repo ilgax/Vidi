@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"core/internal/db"
 
@@ -340,6 +341,66 @@ func TestHandleWebSocketRegistersDevAsImpersonatedTeacher(t *testing.T) {
 	GlobalHub.mu.Unlock()
 	if registered != 1 {
 		t.Fatalf("impersonated teacher has %d registered clients, want 1", registered)
+	}
+}
+
+func TestWSSessionInvalidReason(t *testing.T) {
+	actor := uuid.New()
+	target := uuid.New()
+	now := time.Now()
+	identity := validatedJWT{UserID: actor, AuthVersion: 2, ExpiresAt: now.Add(time.Hour)}
+	type user struct {
+		active  bool
+		role    string
+		version int
+	}
+	check := func(actorRow, targetRow user, identity validatedJWT, role string, teacher uuid.UUID) string {
+		t.Helper()
+		origPool := db.Pool
+		defer func() { db.Pool = origPool }()
+		db.Pool = &MockDB{
+			QueryRowFunc: func(_ context.Context, _ string, args ...any) pgx.Row {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					row := actorRow
+					if args[0] == target {
+						row = targetRow
+					}
+					*dest[0].(*bool) = row.active
+					*dest[1].(*string) = row.role
+					if len(dest) == 3 {
+						*dest[2].(*int) = row.version
+					}
+					return nil
+				}}
+			},
+		}
+		return wsSessionInvalidReason(context.Background(), identity, role, teacher, now)
+	}
+
+	teacher := user{true, "teacher", 2}
+	dev := user{true, "dev", 2}
+	if reason := check(teacher, user{}, identity, "teacher", actor); reason != "" {
+		t.Fatalf("valid teacher session rejected: %s", reason)
+	}
+	if reason := check(dev, teacher, identity, "dev", target); reason != "" {
+		t.Fatalf("valid impersonation rejected: %s", reason)
+	}
+	expired := identity
+	expired.ExpiresAt = now
+	if check(teacher, user{}, expired, "teacher", actor) == "" {
+		t.Fatal("expired session token kept the socket open")
+	}
+	if check(user{true, "dev", 3}, user{}, identity, "dev", actor) == "" {
+		t.Fatal("stale auth version kept the socket open")
+	}
+	if check(user{false, "teacher", 2}, user{}, identity, "teacher", actor) == "" {
+		t.Fatal("inactive actor kept the socket open")
+	}
+	if check(user{true, "teacher", 2}, teacher, identity, "dev", target) == "" {
+		t.Fatal("a developer demoted to teacher kept impersonating")
+	}
+	if check(dev, user{false, "teacher", 0}, identity, "dev", target) == "" {
+		t.Fatal("inactive impersonation target kept the socket open")
 	}
 }
 
