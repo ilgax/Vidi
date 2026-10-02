@@ -1,6 +1,6 @@
 module relay
 
-go 1.26.3
+go 1.26.8
 
 require (
 	dns v0.0.0
