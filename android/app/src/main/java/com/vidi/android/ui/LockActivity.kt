@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -166,6 +167,8 @@ class LockActivity : ComponentActivity() {
     }
 }
 
+private const val LOCK_IMAGE_SCREEN_FRACTION = 0.5f
+
 @Composable
 internal fun LockScreenContent(lockState: StoredLockState) {
     val palette = LocalVidiPalette.current
@@ -195,19 +198,23 @@ internal fun LockScreenContent(lockState: StoredLockState) {
                 .fillMaxSize()
                 .padding(horizontal = 28.dp, vertical = 36.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
             VidiMark(size = 40.dp)
             Spacer(modifier = Modifier.height(24.dp))
 
-            // The image fills the space between the mark and the text, so
-            // the lock screen always fits without scrolling.
+            // The image takes half the screen height, shrinking only when a
+            // long message would otherwise push the text off a small screen.
+            val imageHeight = LocalConfiguration.current.screenHeightDp.dp * LOCK_IMAGE_SCREEN_FRACTION
             val imageModifier = Modifier
-                .fillMaxHeight()
-                .aspectRatio(0.683f, matchHeightConstraintsFirst = true)
+                .fillMaxSize()
                 .shadow(20.dp, RoundedCornerShape(26.dp), clip = false)
                 .clip(RoundedCornerShape(26.dp))
             Box(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .height(imageHeight),
                 contentAlignment = Alignment.Center,
             ) {
                 if (!lockState.imageUrl.isNullOrBlank()) {
