@@ -48,8 +48,12 @@ internal class LocalWebAuthnAttempt(private val verifier: LocalLockVerifier?) {
         // A scoped allowCredentials assertion may omit userHandle. The
         // authorized ID/public key already binds its account; if supplied,
         // the handle must agree with that binding.
+        // Google Play services encodes the handle a second time; accept that
+        // spelling only when it wraps exactly the authorized owner.
         response["userHandle"]?.takeIf { it != JsonNull }?.let {
-            require(equal(decode(response.string("userHandle"), 128), decode(key.user_handle, 128)))
+            val handle = decode(response.string("userHandle"), 128)
+            val owner = decode(key.user_handle, 128)
+            require(equal(handle, owner) || equal(handle, encode(owner).toByteArray(Charsets.US_ASCII)))
         }
         val clientBytes = decode(response.string("clientDataJSON"), 4096)
         val client = strictObject(Charsets.UTF_8.newDecoder()
