@@ -135,6 +135,7 @@ func (f incidentFixture) request(method, path, body, role string, user uuid.UUID
 	router.Delete("/api/teacher/incidents/{id}", HandleIncidentDelete)
 	router.Get("/api/teacher/system-incidents", HandleIncidentList)
 	router.Get("/api/teacher/system-incidents/{id}", HandleIncidentDetail)
+	router.Post("/api/teacher/system-incidents/{id}/acknowledge", HandleIncidentAcknowledge)
 	router.Put("/api/teacher/incidents/preferences/{type}", HandleIncidentPreference)
 	router.Get("/api/teacher/incidents/preferences/{type}", HandleIncidentPreference)
 	router.Get("/api/teacher/devices/{id}/user-switches", HandleTeacherGetUserSwitches)
@@ -387,6 +388,28 @@ func TestIncidentsPostgresBadgeEnvelope(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Equal(t, 0, body.Data["teacher"], fmt.Sprint(body))
+}
+
+func TestIncidentsPostgresSystemBadgeExcludesAcknowledged(t *testing.T) {
+	f := newIncidentFixture(t)
+	now := time.Now().UTC()
+	first := f.observe(t, IncidentObservation{Type: "dns_backend_outage", Component: "dns", Key: "first", At: now, Impacted: true})
+	f.observe(t, IncidentObservation{Type: "dns_backend_outage", Component: "dns", Key: "second", At: now, Impacted: true})
+	devCount := func(user uuid.UUID) int {
+		rec := f.request(http.MethodGet, "/api/teacher/incidents/counts", "", "dev", user)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var body struct {
+			Data map[string]int `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+		return body.Data["dev"]
+	}
+	require.Equal(t, 2, devCount(f.dev))
+	rec := f.request(http.MethodPost, "/api/teacher/system-incidents/"+first.String()+"/acknowledge", "", "dev", f.dev)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, 1, devCount(f.dev))
+	// Acknowledgement is per user; another dev still sees both.
+	require.Equal(t, 2, devCount(uuid.New()))
 }
 
 func TestIncidentsPostgresDeliveryRestartAndOwnership(t *testing.T) {
