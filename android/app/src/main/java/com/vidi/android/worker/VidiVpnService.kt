@@ -425,6 +425,7 @@ class VidiVpnService : VpnService() {
             breaker = DnsCircuitBreaker(
                 MonotonicClock { SystemClock.elapsedRealtime() },
                 validatedInternetAvailable = underlyingNetworkTracker::hasValidatedPhysicalInternet,
+                requireOpenConfirmation = true,
             ),
             scope = scope,
             onProtectionChanged = { controller ->
@@ -434,6 +435,7 @@ class VidiVpnService : VpnService() {
             localIdentityPresent = { cachedDeviceId != null },
             onFullStop = { dnsFallbackResolver.close() },
             validatedInternetAvailable = underlyingNetworkTracker::hasValidatedPhysicalInternet,
+            internetReachable = InternetReachabilityCheck(underlyingNetworkTracker)::isInternetReachable,
         )
     }
 

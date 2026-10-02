@@ -37,6 +37,12 @@ internal class DnsFailOpenController(
     private val onFullStop: () -> Unit = {},
     private val onProbeLoopStarted: () -> Unit = {},
     private val validatedInternetAvailable: () -> Boolean = { true },
+    /**
+     * Confirms the underlying network actually reaches the Internet before a
+     * breaker built with requireOpenConfirmation opens. Null treats the
+     * Internet as reachable.
+     */
+    private val internetReachable: (suspend () -> Boolean)? = null,
 ) {
     companion object {
         const val DNS_PROTECTION_MONITORED = "monitored"
@@ -182,12 +188,44 @@ internal class DnsFailOpenController(
             }
             is DohCallOutcome.EligibleInfrastructure -> {
                 val state = breaker.onUserVidiOutcome(outcome)
+                maybeConfirmOpen()
                 if (state == DnsCircuitBreaker.State.DEGRADED) fallbackFor(dnsPayload) else null
             }
             is DohCallOutcome.FailClosed -> {
                 breaker.onUserVidiOutcome(outcome)
                 null
             }
+        }
+    }
+
+    /**
+     * The opening rule was met: check whether the Internet itself is
+     * reachable before degrading. A network without Internet (dead Wi-Fi
+     * uplink, captive portal, stale VALIDATED flag) is not a Vidi outage, so
+     * the failure sequence is discarded and Android is asked to re-validate
+     * the network. Runs off the query path; queries keep failing closed
+     * meanwhile, exactly as before the circuit opens.
+     */
+    private fun maybeConfirmOpen() {
+        val token = breaker.claimOpenConfirmation() ?: return
+        val check = internetReachable
+        if (check == null) {
+            breaker.onOpenConfirmation(token, internetReachable = true)
+            return
+        }
+        scope.launch {
+            val reachable = try {
+                check()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            if (!reachable) {
+                logger.i("Vidi DoH failing but Internet unreachable; not degrading DNS protection")
+                runCatching { networkProvider.reportNoInternet() }
+            }
+            breaker.onOpenConfirmation(token, reachable)
         }
     }
 

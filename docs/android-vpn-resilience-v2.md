@@ -36,6 +36,13 @@ network selection, which still accepts unvalidated captive-portal networks:
 - Losing validation while MONITORED resets the partial sequence. Restoring
   validation starts a clean sequence and forces an immediate DoH probe instead
   of waiting for the 30-second cadence.
+- Android's VALIDATED flag is sticky: a Wi-Fi network whose uplink dies (or a
+  background cellular network) can still look validated. So meeting the
+  threshold does not open the circuit directly. The device first requests
+  HTTPS `generate_204` endpoints through the underlying network; only a 204
+  confirms the Internet works and opens the circuit. Otherwise the failure
+  sequence is discarded, DNS stays MONITORED (failing closed), and Android is
+  asked to re-validate the network via `reportNetworkConnectivity`.
 - Losing validation while already DEGRADED keeps the circuit DEGRADED with its
   emergency fallback; connectivity loss never marks protection healthy.
 - A restored validated connection plus a successful forced probe recovers

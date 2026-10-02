@@ -58,6 +58,7 @@ private class FakeNetworkProvider : UnderlyingNetworkProvider {
     var startCalls = 0
     var stopCalls = 0
     var changed = 0
+    var noInternetReports = 0
 
     override fun start() { startCalls++ }
     override fun stop() { stopCalls++ }
@@ -65,6 +66,7 @@ private class FakeNetworkProvider : UnderlyingNetworkProvider {
     override fun currentUnderlyingNetwork(): UnderlyingNetworkHandle? = network
     override fun isValidUnderlying(handle: UnderlyingNetworkHandle): Boolean = valid
     override fun hasValidatedPhysicalInternet(): Boolean = validatedInternet
+    override fun reportNoInternet() { noInternetReports++ }
 }
 
 class DnsCircuitBreakerTest {
@@ -909,6 +911,107 @@ class DnsCircuitBreakerTest {
         controller.start()
         assertEquals("full stop must close once", 1, fullStops)
         assertEquals("stopped controller must not restart provider", 1, provider.startCalls)
+    }
+
+    // ── Open confirmation (Internet reachability) ────────────────────────────
+
+    private fun meetOpeningRule(clock: FakeClock, breaker: DnsCircuitBreaker) {
+        repeat(DnsCircuitBreaker.OPEN_FAILURE_COUNT - 1) {
+            breaker.onUserVidiOutcome(eligible())
+            clock.advance(1_000)
+        }
+        clock.advance(DnsCircuitBreaker.OPEN_FAILURE_WINDOW_MS)
+        breaker.onUserVidiOutcome(eligible())
+    }
+
+    @Test
+    fun confirmationRequiredBreakerDoesNotOpenUntilConfirmed() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock, requireOpenConfirmation = true)
+        meetOpeningRule(clock, breaker)
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+        val token = breaker.claimOpenConfirmation()
+        assertTrue(token != null)
+        assertNull("only one checker may claim", breaker.claimOpenConfirmation())
+        breaker.onOpenConfirmation(token!!, internetReachable = true)
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+    }
+
+    @Test
+    fun unreachableInternetDiscardsFailureSequence() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock, requireOpenConfirmation = true)
+        meetOpeningRule(clock, breaker)
+        val token = breaker.claimOpenConfirmation()!!
+        breaker.onOpenConfirmation(token, internetReachable = false)
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+        // The sequence restarts: one more failure must not request a check.
+        breaker.onUserVidiOutcome(eligible())
+        assertNull(breaker.claimOpenConfirmation())
+    }
+
+    @Test
+    fun staleConfirmationIsIgnoredAfterSuccess() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock, requireOpenConfirmation = true)
+        meetOpeningRule(clock, breaker)
+        val token = breaker.claimOpenConfirmation()!!
+        breaker.onUserVidiOutcome(success())
+        breaker.onOpenConfirmation(token, internetReachable = true)
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+    }
+
+    @Test
+    fun controllerStaysMonitoredWhenInternetUnreachable() = runBlocking {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock, requireOpenConfirmation = true)
+        val provider = FakeNetworkProvider()
+        val doh = ScriptedDohClient().apply { nextOutcome = eligible() }
+        var checks = 0
+        val controller = DnsFailOpenController(
+            dohGateway = doh,
+            fallbackResolver = FakeFallbackResolver(),
+            networkProvider = provider,
+            breaker = breaker,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            clock = clock,
+            internetReachable = { checks++; false },
+        )
+        repeat(DnsCircuitBreaker.OPEN_FAILURE_COUNT - 1) {
+            assertNull(controller.handleUserDns(byteArrayOf(9)))
+            clock.advance(1_000)
+        }
+        clock.advance(DnsCircuitBreaker.OPEN_FAILURE_WINDOW_MS)
+        assertNull(controller.handleUserDns(byteArrayOf(9)))
+        assertEquals(1, checks)
+        assertEquals(1, provider.noInternetReports)
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+        assertEquals(DnsFailOpenController.DNS_PROTECTION_MONITORED, controller.currentProtection())
+    }
+
+    @Test
+    fun controllerDegradesWhenInternetReachable() = runBlocking {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock, requireOpenConfirmation = true)
+        val provider = FakeNetworkProvider()
+        val doh = ScriptedDohClient().apply { nextOutcome = eligible() }
+        val controller = DnsFailOpenController(
+            dohGateway = doh,
+            fallbackResolver = FakeFallbackResolver(),
+            networkProvider = provider,
+            breaker = breaker,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            clock = clock,
+            internetReachable = { true },
+        )
+        repeat(DnsCircuitBreaker.OPEN_FAILURE_COUNT - 1) {
+            controller.handleUserDns(byteArrayOf(9))
+            clock.advance(1_000)
+        }
+        clock.advance(DnsCircuitBreaker.OPEN_FAILURE_WINDOW_MS)
+        controller.handleUserDns(byteArrayOf(9))
+        assertEquals(0, provider.noInternetReports)
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────

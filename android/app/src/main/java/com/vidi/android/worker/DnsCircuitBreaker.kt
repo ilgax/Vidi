@@ -38,6 +38,9 @@ internal fun interface MonotonicClock {
  *     immediately (revocation must not be bypassed by temporary degraded
  *     mode)
  *   - 429 NEVER opens the circuit
+ *   - with [requireOpenConfirmation], meeting the rule only requests an
+ *     Internet reachability check; an unreachable Internet discards the
+ *     sequence instead of degrading
  *   - eligible failures only count while the device has a validated,
  *     non-VPN (physical) Internet connection; unvalidated connectivity
  *     (offline, captive portal, VPN-only) resets the sequence instead of
@@ -53,6 +56,17 @@ internal fun interface MonotonicClock {
  */
 internal class DnsCircuitBreaker(
     private val clock: MonotonicClock,
+    /**
+     * When true, meeting the opening rule does not open the circuit by
+     * itself: the caller must claim the pending confirmation
+     * ([claimOpenConfirmation]), check that the underlying network really
+     * reaches the Internet, and report it via [onOpenConfirmation]. Android's
+     * VALIDATED flag is only re-evaluated occasionally, so a Wi-Fi network
+     * whose uplink died (or another validated network such as background
+     * cellular) can otherwise make a plain connectivity outage look like a
+     * Vidi DoH outage. Defaults to false for unit tests and legacy callers.
+     */
+    private val requireOpenConfirmation: Boolean = false,
     /**
      * Whether Android currently has a validated, non-VPN (physical) Internet
      * connection. Defaults to true for unit tests and legacy call sites; the
@@ -111,6 +125,18 @@ internal class DnsCircuitBreaker(
     /** Monotonic time of the first eligible failure in the current sequence. */
     @Volatile
     private var firstEligibleFailureElapsed = 0L
+
+    /** Opening rule met; waiting for an Internet reachability confirmation. */
+    @Volatile
+    private var openConfirmationPending = false
+
+    /** Whether the pending confirmation has been handed to a checker. */
+    @Volatile
+    private var openConfirmationClaimed = false
+
+    /** Distinguishes confirmations of different failure sequences. */
+    @Volatile
+    private var openConfirmationGeneration = 0L
 
     /** Aggregate diagnostics: number of fallback queries (no domains). */
     private val fallbackQueryCount = java.util.concurrent.atomic.AtomicLong(0)
@@ -183,6 +209,47 @@ internal class DnsCircuitBreaker(
             state
         }
         return current
+    }
+
+    // ── Open confirmation ───────────────────────────────────────────────────
+
+    /**
+     * Claims the pending open confirmation, if any. Returns a token the
+     * caller passes back to [onOpenConfirmation] once it knows whether the
+     * underlying network reaches the Internet, or null when there is nothing
+     * to confirm or another caller already claimed it.
+     */
+    fun claimOpenConfirmation(): Long? {
+        synchronized(lock) {
+            if (!openConfirmationPending || openConfirmationClaimed) return null
+            if (state != State.MONITORED) return null
+            openConfirmationClaimed = true
+            return openConfirmationGeneration
+        }
+    }
+
+    /**
+     * Result of the Internet reachability check for a claimed confirmation.
+     * Reachable: Vidi DoH is failing while the Internet works, so open the
+     * circuit. Unreachable: the network itself is down, which says nothing
+     * about Vidi; discard the failure sequence and stay MONITORED. Stale
+     * tokens (the sequence was reset meanwhile) are ignored.
+     */
+    fun onOpenConfirmation(token: Long, internetReachable: Boolean): State {
+        synchronized(lock) {
+            if (!openConfirmationPending || token != openConfirmationGeneration) return state
+            if (state != State.MONITORED) {
+                clearOpenConfirmationLocked()
+                return state
+            }
+            if (internetReachable) {
+                clearOpenConfirmationLocked()
+                transitionLocked(State.DEGRADED)
+            } else {
+                resetFailureSequenceLocked()
+            }
+            return state
+        }
     }
 
     // ── DEGRADED behavior ───────────────────────────────────────────────────
@@ -400,8 +467,7 @@ internal class DnsCircuitBreaker(
     fun resetToMonitored() {
         synchronized(lock) {
             transitionLocked(State.MONITORED)
-            consecutiveEligibleFailures = 0
-            firstEligibleFailureElapsed = 0L
+            resetFailureSequenceLocked()
             recoverySuccesses = 0
             recoveryTrialInFlight = false
             lastEligibleReason = null
@@ -434,7 +500,13 @@ internal class DnsCircuitBreaker(
             consecutiveEligibleFailures >= OPEN_FAILURE_COUNT &&
             windowMet
         ) {
-            transitionLocked(State.DEGRADED)
+            if (requireOpenConfirmation) {
+                // Keep failing closed until the caller confirms the Internet
+                // is reachable; further failures do not request another check.
+                if (!openConfirmationPending) openConfirmationPending = true
+            } else {
+                transitionLocked(State.DEGRADED)
+            }
         }
         // In RECOVERING, a failure already transitions back to DEGRADED
         // above; this function is only called for MONITORED/DEGRADED paths.
@@ -443,6 +515,15 @@ internal class DnsCircuitBreaker(
     private fun resetFailureSequenceLocked() {
         consecutiveEligibleFailures = 0
         firstEligibleFailureElapsed = 0L
+        clearOpenConfirmationLocked()
+    }
+
+    private fun clearOpenConfirmationLocked() {
+        if (openConfirmationPending || openConfirmationClaimed) {
+            openConfirmationGeneration++
+        }
+        openConfirmationPending = false
+        openConfirmationClaimed = false
     }
 
     private fun transitionLocked(next: State) {
