@@ -192,93 +192,122 @@ internal fun LockScreenContent(lockState: StoredLockState) {
         stringResource(R.string.locked_indefinitely)
     }
 
+    val configuration = LocalConfiguration.current
     Surface(modifier = Modifier.fillMaxSize(), color = palette.canvas) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 28.dp, vertical = 36.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            VidiMark(size = 40.dp)
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // The image takes half the screen height, shrinking only when a
-            // long message would otherwise push the text off a small screen.
-            val imageHeight = LocalConfiguration.current.screenHeightDp.dp * LOCK_IMAGE_SCREEN_FRACTION
-            val imageModifier = Modifier
-                .fillMaxSize()
-                .shadow(20.dp, RoundedCornerShape(26.dp), clip = false)
-                .clip(RoundedCornerShape(26.dp))
-            Box(
+        if (configuration.screenWidthDp > configuration.screenHeightDp) {
+            // Landscape tablets: the image fills the left half of the screen
+            // and the text sits beside it.
+            Row(
                 modifier = Modifier
-                    .weight(1f, fill = false)
-                    .fillMaxWidth()
-                    .height(imageHeight),
-                contentAlignment = Alignment.Center,
+                    .fillMaxSize()
+                    .padding(horizontal = 36.dp, vertical = 28.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!lockState.imageUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = lockState.imageUrl,
-                        contentDescription = stringResource(R.string.content_desc_lock_image),
-                        placeholder = painterResource(id = R.drawable.focus_image),
-                        error = painterResource(id = R.drawable.focus_image),
-                        modifier = imageModifier,
-                        contentScale = ContentScale.Crop,
-                    )
-                } else {
-                    Image(
-                        painter = painterResource(id = R.drawable.focus_image),
-                        contentDescription = stringResource(R.string.content_desc_focus),
-                        modifier = imageModifier,
-                        contentScale = ContentScale.Crop,
-                    )
+                LockImage(lockState.imageUrl, Modifier.weight(1f).fillMaxHeight())
+                Spacer(modifier = Modifier.width(36.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    VidiMark(size = 40.dp)
+                    Spacer(modifier = Modifier.height(28.dp))
+                    LockText(timeMessage = timeMessage, message = lockState.message)
                 }
             }
-
-            Spacer(modifier = Modifier.height(28.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(color = palette.accent, pulse = true, size = 10.dp)
-                Text(
-                    text = timeMessage,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = palette.muted,
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 28.dp, vertical = 36.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                VidiMark(size = 40.dp)
+                Spacer(modifier = Modifier.height(24.dp))
+                // The image takes half the screen height, shrinking only when a
+                // long message would otherwise push the text off the screen.
+                LockImage(
+                    lockState.imageUrl,
+                    Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .height(configuration.screenHeightDp.dp * LOCK_IMAGE_SCREEN_FRACTION),
                 )
+                Spacer(modifier = Modifier.height(28.dp))
+                LockText(timeMessage = timeMessage, message = lockState.message)
             }
-            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun LockImage(imageUrl: String?, modifier: Modifier) {
+    val imageModifier = modifier
+        .shadow(20.dp, RoundedCornerShape(26.dp), clip = false)
+        .clip(RoundedCornerShape(26.dp))
+    if (!imageUrl.isNullOrBlank()) {
+        AsyncImage(
+            model = imageUrl,
+            contentDescription = stringResource(R.string.content_desc_lock_image),
+            placeholder = painterResource(id = R.drawable.focus_image),
+            error = painterResource(id = R.drawable.focus_image),
+            modifier = imageModifier,
+            contentScale = ContentScale.Crop,
+        )
+    } else {
+        Image(
+            painter = painterResource(id = R.drawable.focus_image),
+            contentDescription = stringResource(R.string.content_desc_focus),
+            modifier = imageModifier,
+            contentScale = ContentScale.Crop,
+        )
+    }
+}
+
+@Composable
+private fun LockText(timeMessage: String, message: String?) {
+    val palette = LocalVidiPalette.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(color = palette.accent, pulse = true, size = 10.dp)
             Text(
-                text = stringResource(R.string.focus_mode_active),
-                style = MaterialTheme.typography.displayMedium,
-                textAlign = TextAlign.Center,
+                text = timeMessage,
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.muted,
             )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.focus_mode_active),
+            style = MaterialTheme.typography.displayMedium,
+            textAlign = TextAlign.Center,
+        )
 
-            val message = lockState.message
-            if (!message.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyLarge,
-                    textAlign = TextAlign.Center,
-                    color = palette.ink,
-                )
-            }
+        if (!message.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center,
+                color = palette.ink,
+            )
+        }
 
-            Spacer(modifier = Modifier.height(28.dp))
+        Spacer(modifier = Modifier.height(28.dp))
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Filled.Lock,
-                    contentDescription = null,
-                    tint = palette.muted,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.focus_instructions),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.muted,
-                )
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Filled.Lock,
+                contentDescription = null,
+                tint = palette.muted,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.focus_instructions),
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.muted,
+            )
         }
     }
 }
