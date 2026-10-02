@@ -156,4 +156,5 @@
     <string name="security_key_override_use">Güvenlik anahtarını kullan</string>
     <string name="security_key_override_cancel">İptal</string>
     <string name="security_key_override_failed">Güvenlik anahtarı doğrulanamadı.</string>
+    <string name="security_key_override_not_configured">Bu cihazda kilit geçersiz kılma için henüz bir güvenlik anahtarı ayarlanmadı.</string>
 </resources>

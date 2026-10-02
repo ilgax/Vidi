@@ -115,7 +115,10 @@ class SecurityKeyOverrideActivity : ComponentActivity() {
             try {
                 val store = DeviceStore(this@SecurityKeyOverrideActivity)
                 val identity = store.enrollmentIdentity() ?: error("No enrollment")
-                val authorization = store.localLockAuthorization() ?: error("No authorization")
+                // Without a designated key there is nothing to verify; say so
+                // before asking for the keyguard credential.
+                val authorization = store.localLockAuthorization()?.takeIf { it.verifier != null }
+                    ?: throw NoOverrideKeyException()
                 val attempt = LocalWebAuthnAttempt(authorization.verifier)
                 if (runtime?.localOverrideValid(token, currentRevision) != true) error("Ceremony lost")
                 delegating = true
@@ -146,7 +149,10 @@ class SecurityKeyOverrideActivity : ComponentActivity() {
             } catch (failure: Exception) {
                 delegating = false
                 Log.w(TAG, "Security-key override failed: ${failure.javaClass.simpleName}: ${failure.message}")
-                Toast.makeText(this@SecurityKeyOverrideActivity, R.string.security_key_override_failed, Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@SecurityKeyOverrideActivity,
+                    if (failure is NoOverrideKeyException) R.string.security_key_override_not_configured
+                    else R.string.security_key_override_failed,
+                    Toast.LENGTH_LONG).show()
                 cancel()
             } finally {
                 busy = false
@@ -186,6 +192,8 @@ class SecurityKeyOverrideActivity : ComponentActivity() {
         runtime?.cancelLocalOverride(token)
         super.onDestroy()
     }
+
+    private class NoOverrideKeyException : IllegalStateException("No designated override key")
 
     private companion object {
         const val TAG = "SecurityKeyOverride"
