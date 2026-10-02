@@ -51,8 +51,13 @@ def create_access_token(
 def verify_token(token: str) -> dict | None:
     """Decode a JWT and return the payload dict, or None if invalid/expired."""
     try:
+        if not settings.SECRET_KEY:
+            return None
         payload: dict = jwt.decode(
-            token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
+            options={"require_exp": True},
         )
         if payload.get("sub") is None:
             return None
