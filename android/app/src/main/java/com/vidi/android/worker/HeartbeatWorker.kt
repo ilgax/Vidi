@@ -205,6 +205,7 @@ class HeartbeatWorker(
                     data?.user_switch_ack?.let { ack ->
                         userSwitchRecorder.acknowledge(userSwitchUpload, ack)
                     }
+                    AppInventoryReporter.reportIfChanged(applicationContext, deviceId)
                     if (shouldRefreshMandatoryUpdatePolicy(outcome)) {
                         runBestEffortMandatoryUpdateRefresh(
                             refresh = {

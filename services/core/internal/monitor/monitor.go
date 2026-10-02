@@ -59,6 +59,9 @@ func Start(ctx context.Context) {
 				if err := api.CleanupBlackbox(ctx, now.UTC()); err != nil {
 					slog.Error("monitor: blackbox cleanup failed", "err", err)
 				}
+				if err := api.CleanupAppHistory(ctx, now.UTC()); err != nil {
+					slog.Error("monitor: app-history cleanup failed", "err", err)
+				}
 			case <-ctx.Done():
 				slog.Info("monitor service stopping")
 				return

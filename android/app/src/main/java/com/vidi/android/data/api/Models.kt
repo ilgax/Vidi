@@ -258,3 +258,15 @@ data class UpdatePolicyBody(
     val latest_version_code: Long? = null,
     val minimum_version_code: Long? = null,
 )
+
+@Serializable
+data class AppSnapshotEntryBody(
+    val package_name: String,
+    val label: String? = null,
+    val first_install_time_ms: Long? = null,
+)
+
+@Serializable
+data class AppSnapshotBody(
+    val apps: List<AppSnapshotEntryBody>,
+)

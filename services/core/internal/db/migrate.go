@@ -21,6 +21,9 @@ var iosSecureLockSchema string
 //go:embed incident_dismissals.sql
 var incidentDismissalsSchema string
 
+//go:embed app_history.sql
+var appHistorySchema string
+
 // txStarter is implemented by pgxpool.Pool; lightweight test doubles expose
 // only the DB interface and intentionally skip real DDL.
 type txStarter interface {
@@ -206,7 +209,7 @@ func MigrateSchema(ctx context.Context) error {
 		return fmt.Errorf("create migration ledger: %w", err)
 	}
 
-	for i, step := range append(append([]string{}, schemaMigrations...), incidentSchema, incidentReviewSchema, iosComplianceSchema, iosComplianceObservationTimeSchema, VPNResilienceSchema, nativeRetirementSchema, AppAccessSchema, TransferHistorySchema, blackboxSchema, relayCommandSchema, iosAppRemediationSchema, iosProfileIntegritySchema, DNSRetrySchema, deviceOperationsSchema, runnerHealthExpectationsSchema, iosSecureLockSchema, incidentDismissalsSchema) {
+	for i, step := range append(append([]string{}, schemaMigrations...), incidentSchema, incidentReviewSchema, iosComplianceSchema, iosComplianceObservationTimeSchema, VPNResilienceSchema, nativeRetirementSchema, AppAccessSchema, TransferHistorySchema, blackboxSchema, relayCommandSchema, iosAppRemediationSchema, iosProfileIntegritySchema, DNSRetrySchema, deviceOperationsSchema, runnerHealthExpectationsSchema, iosSecureLockSchema, incidentDismissalsSchema, appHistorySchema) {
 		name := fmt.Sprintf("%03d_ios_mdm", i+1)
 		if i == len(schemaMigrations) {
 			name = "alerts_v2_20260908"
@@ -258,6 +261,9 @@ func MigrateSchema(ctx context.Context) error {
 		}
 		if i == len(schemaMigrations)+16 {
 			name = "incident_dismissals_20261001"
+		}
+		if i == len(schemaMigrations)+17 {
+			name = "device_app_history_20261002"
 		}
 		var exists string
 		if err := tx.QueryRow(ctx,

@@ -2272,5 +2272,27 @@
     "stale_revision": "Another change arrived. The latest state is loaded; review it before editing again.",
     "invalid_packages": "Enter valid Android package names, with at most 500 packages.",
     "loading": "Loading developer settings…"
+  },
+  "app_history": {
+    "title": "App history",
+    "filter": "Filter app history",
+    "filters": {
+      "all": "All",
+      "installed": "Installed",
+      "removed": "Removed"
+    },
+    "events": {
+      "installed": "Installed",
+      "removed": "Removed"
+    },
+    "ios_note": "Vidi checks the app list about once a day, so most changes show the period in which they happened.",
+    "android_note": "Only apps with a home screen icon are tracked. Changes appear after the device next checks in.",
+    "between": "Between {from} and {to}",
+    "noticed": "Noticed at {at}",
+    "load_more": "Load more",
+    "empty": "No apps have been installed or removed recently.",
+    "empty_filtered": "No matching changes.",
+    "not_started": "App history starts after Vidi receives this device's first app list.",
+    "error": "App history could not be loaded."
   }
 }

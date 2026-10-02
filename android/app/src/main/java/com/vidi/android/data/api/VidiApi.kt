@@ -29,6 +29,9 @@ interface VidiApi {
     @POST("/api/mdm/checkin/screen-time")
     suspend fun submitScreenTime(@Body body: ScreenTimeCheckinBody): Response<ScreenTimeRequest>
 
+    @POST("/api/mdm/checkin/apps")
+    suspend fun submitAppSnapshot(@Body body: AppSnapshotBody): Response<Unit>
+
     @POST("/api/mdm/checkin/media-activity")
     suspend fun submitMediaActivities(
         // Explicit enrollment token for the batch. The auth interceptor never

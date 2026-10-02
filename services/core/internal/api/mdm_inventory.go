@@ -152,7 +152,7 @@ func replaceInstalledApps(ctx context.Context, deviceID uuid.UUID, apps []report
 				return fmt.Errorf("upsert installed app: %w", err)
 			}
 		}
-		return nil
+		return recordAppSnapshot(ctx, exec, deviceID, iosAppSnapshot(apps), now)
 	})
 }
 

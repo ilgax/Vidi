@@ -391,6 +391,9 @@ func ackFollowUp(ctx context.Context, cmd mdmCommandRow, report commandReport) e
 		}
 		return nil
 	case "InstalledApplicationList":
+		if cmd.Purpose == CommandPurposeAppHistory {
+			return acceptAppHistorySnapshot(ctx, cmd.DeviceID, report.InstalledApps)
+		}
 		return replaceInstalledApps(ctx, cmd.DeviceID, report.InstalledApps)
 	case "ProfileList":
 		return acceptProfileInventory(ctx, cmd, report)
