@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.text.TextStyle
@@ -201,7 +202,9 @@ fun VidiMark(size: Dp = 40.dp, background: Color = LocalVidiPalette.current.acce
             close()
         }
         drawPath(eye, foreground, style = Stroke(width = w * 0.055f, join = StrokeJoin.Round))
-        drawCircle(Color(0xFFE9DCC2), radius = w * 0.1f, center = Offset(w / 2, h / 2))
+        // Cream pupil vanishes on the pale dark-theme accent; keep it dark there.
+        val pupil = if (background.luminance() > 0.3f) foreground else Color(0xFFE9DCC2)
+        drawCircle(pupil, radius = w * 0.1f, center = Offset(w / 2, h / 2))
     }
 }
 
