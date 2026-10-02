@@ -24,6 +24,7 @@
       <button class="btn-primary" :disabled="busy || factors.length === 0" @click="save">{{ t('dev_controls.save_policy') }}</button>
       <p v-if="saved" role="status" class="text-sm text-emerald-600">{{ t('dev_controls.policy_saved') }}</p>
     </template>
+    <SecureLockOverrideKey />
   </section>
 </template>
 <script setup lang="ts">
@@ -31,6 +32,7 @@ import {computed, onMounted, ref} from 'vue'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
 import type {DevPolicy} from '../devControls'
+import SecureLockOverrideKey from './SecureLockOverrideKey.vue'
 const {t} = useI18n()
 const policy = ref<DevPolicy | null>(null)
 const factors = ref<string[]>([])

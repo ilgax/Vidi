@@ -68,7 +68,15 @@ async def test_only_explicit_key_is_synchronized_and_delete_revokes(
         )
     ).json()["data"]
     assert (await snapshot(db))["verifier"] is None
+    current = await db["client"].get(
+        "/api/auth/passkey/secure-lock-credential", headers=headers(db, True)
+    )
+    assert current.json()["data"]["credential_id"] is None
     assert (await designate(db, keys[0]["id"])).status_code == 200
+    current = await db["client"].get(
+        "/api/auth/passkey/secure-lock-credential", headers=headers(db, True)
+    )
+    assert current.json()["data"]["credential_id"] == keys[0]["id"]
     authorized = await snapshot(db)
     verifier = authorized["verifier"]
     assert verifier["credential_reference"] == keys[0]["id"]

@@ -54,7 +54,8 @@ Apply the additive Admin Alembic migration `73d1fa2b5e84` before deploying the
 updated backend services, then deploy the updated Android client. Nothing is automatically designated.
 
 A real, active developer account can designate **one of its existing credential
-row UUIDs** with an authenticated request:
+row UUIDs** under Account › Android developer authentication › Lock override
+security key in the dashboard, or with an authenticated request:
 
 ```http
 PUT /api/auth/passkey/secure-lock-credential

@@ -88,3 +88,27 @@ it('keeps a dirty draft during polling and uses its original revision for confli
   expect(wrapper.get('fieldset').attributes('disabled')).toBeDefined()
   wrapper.unmount()
 })
+
+it('designates and clears the Secure Lock override key', async () => {
+  const keys = [{id: 'key-a', name: 'Laptop'}, {id: 'key-b', name: 'YubiKey'}]
+  vi.mocked(api.get).mockImplementation(async (url: string) => ({data: {data:
+    url === '/auth/passkey/credentials' ? keys
+      : url === '/auth/passkey/secure-lock-credential' ? {version: 0, credential_id: null}
+      : {factors: ['passkey'], available_factors: metadata}}}))
+  vi.mocked(api.put).mockResolvedValueOnce({data: {data: {version: 1, credential_id: 'key-b'}}})
+    .mockResolvedValueOnce({data: {data: {version: 2, credential_id: null}}})
+  const wrapper = mount(DevAuthPolicy, {global})
+  await flushPromises()
+  const save = () => wrapper.findAll('button').find(button => button.text() === 'Save override key')!
+  expect(save().attributes('disabled')).toBeDefined()
+  await wrapper.get('#override-key').setValue('key-b')
+  await save().trigger('click')
+  await flushPromises()
+  expect(api.put).toHaveBeenCalledWith('/auth/passkey/secure-lock-credential', {credential_id: 'key-b'})
+  expect(wrapper.text()).toContain('Override key saved.')
+  await wrapper.get('#override-key').setValue('')
+  await save().trigger('click')
+  await flushPromises()
+  expect(api.put).toHaveBeenLastCalledWith('/auth/passkey/secure-lock-credential', {credential_id: null})
+  wrapper.unmount()
+})
