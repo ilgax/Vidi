@@ -42,9 +42,16 @@ class PasskeyFactor : DevAuthFactor {
                 DevFactorInput(credential = Json.parseToJsonElement(credential.authenticationResponseJson))).devData()
         } catch (failure: GetCredentialException) {
             android.util.Log.w("PasskeyFactor", "Credential request failed: ${failure.type}", failure)
-            throw DevControlException(passkeyErrorCode(failure))
+            throw DevControlException(passkeyErrorCode(failure), passkeyErrorDetail(failure))
         }
     }
+}
+
+/** Credential Manager's own type and message, so a developer can diagnose without adb. */
+internal fun passkeyErrorDetail(failure: GetCredentialException): String = buildString {
+    append(failure.type)
+    (failure as? GetPublicKeyCredentialDomException)?.let { append(" / ").append(it.domError.type) }
+    failure.errorMessage?.takeIf { it.isNotBlank() }?.let { append(": ").append(it) }
 }
 
 /** Keeps Credential Manager failures distinct from network and Core failures. */
