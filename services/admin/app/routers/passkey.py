@@ -621,9 +621,15 @@ async def _verify_authentication(
         except ValueError:
             user_handle_bytes = b""
         if user_handle_bytes != str(stored.user_id).encode():
+            # The handle is the owner's account ID, not a secret; logging its
+            # shape tells an encoding mismatch apart from a foreign credential.
             logger.warning(
-                "Passkey authentication rejected: userHandle does not match credential owner %s",
+                "Passkey authentication rejected: userHandle does not match credential owner %s "
+                "(received %d chars decoding to %d bytes: %r)",
                 stored.user_id,
+                len(user_handle_raw),
+                len(user_handle_bytes),
+                user_handle_bytes[:64],
             )
             raise HTTPException(
                 status_code=failure_status,
