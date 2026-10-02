@@ -57,7 +57,9 @@ installs, so set `ANDROID_PLAY_APP_SIGNING_CERT_SHA256` to the Play Console
 app-signing certificate (never the upload key) when the app is distributed
 through Play. The release workflow checks the direct APK against its intended
 signing certificate. Admin derives accepted `android:apk-key-hash:` origins
-exclusively from those configured identities.
+exclusively from those configured identities. Some credential providers report
+the RP web origin (`RP_ORIGIN`) for an app verified through Digital Asset Links,
+so Android assertions also accept that origin once an app identity is configured.
 Missing or malformed identity configuration fails explicitly. Debug certificates
 are never added to production trust. For development, use a separate RP, database,
 and runtime with that environment's explicitly chosen signing identity.

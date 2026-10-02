@@ -15,6 +15,7 @@ from app.routers.passkey import (
     _CHALLENGE_TTL,
     DeletePasskeyBody,
     _android_app_origins,
+    _android_assertion_origins,
     _AuthCompleteBody,
     _DevTransactionComplete,
     _get_rp_params,
@@ -333,3 +334,18 @@ def test_user_handle_only_unwraps_to_an_account_id():
 
     assert _decode_user_handle(double) == single.encode()
     assert _decode_user_handle("%%%") == b""
+
+
+def test_android_assertions_accept_the_rp_web_origin_only_with_an_app_identity(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "RP_ORIGIN", "https://panel.example.com")
+    monkeypatch.setattr(settings, "ANDROID_RELEASE_CERT_SHA256", "")
+    monkeypatch.setattr(settings, "ANDROID_PLAY_APP_SIGNING_CERT_SHA256", "")
+    assert _android_assertion_origins() == []
+
+    monkeypatch.setattr(settings, "ANDROID_RELEASE_CERT_SHA256", "00:" * 31 + "00")
+    assert _android_assertion_origins() == [
+        "android:apk-key-hash:" + ("A" * 43),
+        "https://panel.example.com",
+    ]
