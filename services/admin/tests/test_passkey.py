@@ -11,12 +11,12 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.routers.passkey import (
-    _decode_user_handle,
     _CHALLENGE_TTL,
     DeletePasskeyBody,
     _android_app_origins,
     _android_assertion_origins,
     _AuthCompleteBody,
+    _decode_user_handle,
     _DevTransactionComplete,
     _get_rp_params,
     _internal_dev_auth,
