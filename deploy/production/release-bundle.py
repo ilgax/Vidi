@@ -709,7 +709,8 @@ def main():
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (ValueError, OSError, KeyError, TypeError, tarfile.TarError):
+    except (ValueError, OSError, KeyError, TypeError, tarfile.TarError) as error:
         raise SystemExit(
             "Deployment bundle rejected; active host state must be inspected before retry"
+            f" ({type(error).__name__}: {error})"
         ) from None
