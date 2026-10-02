@@ -156,4 +156,5 @@
     <string name="security_key_override_use">Use security key</string>
     <string name="security_key_override_cancel">Cancel</string>
     <string name="security_key_override_failed">Security key couldn\'t be verified.</string>
+    <string name="security_key_override_not_configured">No security key is set up for lock override on this device yet.</string>
 </resources>
