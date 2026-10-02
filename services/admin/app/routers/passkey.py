@@ -280,6 +280,18 @@ def _android_app_origins() -> list[str]:
     return origins
 
 
+def _android_assertion_origins() -> list[str]:
+    """Origins an Android dev-portal assertion may carry.
+
+    Credential providers that verify the app through Digital Asset Links may
+    report the RP's web origin instead of android:apk-key-hash (observed for
+    the production panel). Both identify the same RP-linked app, so the web
+    origin is accepted only once an app signing identity is configured.
+    """
+    origins = _android_app_origins()
+    return [*origins, settings.RP_ORIGIN] if origins else []
+
+
 @router.get("/android-asset-links", include_in_schema=False)
 async def android_asset_links() -> list[dict[str, Any]]:
     """Digital Asset Links statement used by Android Credential Manager."""
@@ -835,7 +847,7 @@ async def devportal_complete(
     # Core owns device identity, blocking, factor order and completion. Admin
     # verifies only the scoped WebAuthn factor using the existing credential table.
     _internal_dev_auth(request)
-    origins = _android_app_origins()
+    origins = _android_assertion_origins()
     if not origins:
         raise HTTPException(503, "Android passkey identity is not configured")
     user = await _verify_authentication(
@@ -1002,7 +1014,7 @@ async def secure_lock_local_verifier(
                 )
             )
         ).scalar_one_or_none()
-        origins = _android_app_origins()
+        origins = _android_assertion_origins()
         if credential is not None and origins:
             result["verifier"] = {
                 **public_verifier(credential),
