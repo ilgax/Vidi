@@ -651,8 +651,9 @@ async def _verify_authentication(
         )
     except (ValueError, WebAuthnException) as exc:
         logger.warning(
-            "Passkey authentication failed (credential_id=%s)",
+            "Passkey authentication failed (credential_id=%s): %s",
             raw_id_bytes.hex(),
+            exc,
         )
         raise HTTPException(
             status_code=failure_status,
