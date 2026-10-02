@@ -24,6 +24,11 @@ lock. After Android PIN dismissal:
 
 - An attached Accessibility overlay remains primary containment. Keyguard
   disappearance alone does not request another system lock.
+- `TYPE_ACCESSIBILITY_OVERLAY` is layered above the keyguard, so after the
+  initial `lockNow()` the Accessibility blocker covers a keyguard that stays
+  locked underneath it. Its artwork taps therefore count while the keyguard is
+  locked. The application overlay sits below the keyguard and only counts taps
+  after PIN dismissal.
 - An attached application overlay remains opaque and consumes input. The
   observed locked-to-unlocked transition starts a two-second relock deadline.
 - The first artwork touch-down before that deadline cancels it and starts one
@@ -126,14 +131,23 @@ Cancel. A verification failure shows a generic message and restores the normal
 blocker/system lock; retry starts with the hidden artwork gesture again. It
 never shows account identity, credential IDs, key metadata or diagnostics.
 
-Window-focus loss outside a Credential Manager request, Activity stop/destruction,
-cancellation, verification failure, timeout, missing containment and a newer
-teacher revision revoke the capability. The real blocker is restored before
-finishing the Activity or relocking. Credential Manager may temporarily take
-window focus while the Activity remains started. If an OEM uses a flow that
-stops this Activity, the override deliberately aborts and must be validated on
-that device; the exception never outlives the Activity. Process recreation cannot
-restore a capability. There is no persisted ceremony suppression.
+The Activity is shown over the keyguard. Before Credential Manager it asks
+Android to dismiss a locked keyguard (the device PIN), since Credential Manager
+and the security-key UI cannot run over it.
+
+Window-focus loss outside a keyguard/Credential Manager request, Activity
+stop/destruction outside such a request, cancellation, verification failure,
+timeout, missing containment and a newer teacher revision revoke the capability.
+The real blocker is restored before finishing the Activity or relocking.
+
+The keyguard bouncer, Credential Manager and the USB/NFC security-key UI may
+take focus or stop the Activity (Google Play services may show the security-key
+step as a full-screen Activity). While such a requested surface is in front, the
+Activity remains the ceremony owner, bounded by the 60-second deadline. If
+Accessibility reports a home screen or any launchable app in front during that
+time, the capability is revoked immediately. A returned assertion is committed
+only after the Activity is visible again. Process recreation cannot restore a
+capability. There is no persisted ceremony suppression.
 
 A revocable in-memory lease serializes Activity cancellation against the final
 durable release. Audit is staged durably first. Only a still-authorized commit

@@ -108,7 +108,14 @@ internal class SecureLockEnforcer(private val platform: SecureLockPlatform) {
     fun artworkTap(): Boolean {
         reconcile()
         val now = platform.elapsedRealtime()
-        if (!state.effectiveLocked || ceremonyRevision != null || platform.keyguardLocked()) return false
+        if (!state.effectiveLocked || ceremonyRevision != null) return false
+        // TYPE_ACCESSIBILITY_OVERLAY is layered above the keyguard, so after
+        // the initial lockNow() the Accessibility blocker covers a keyguard
+        // that can never be dismissed underneath it. Its artwork taps are
+        // real input; the override Activity shows over the keyguard and asks
+        // for its dismissal before Credential Manager. The application overlay
+        // sits below the keyguard and only accepts taps after PIN dismissal.
+        if (platform.keyguardLocked() && surface != SecureLockSurface.ACCESSIBILITY) return false
         if (surface != SecureLockSurface.ACCESSIBILITY &&
             !(surface == SecureLockSurface.APPLICATION && gestureDeadline?.let { now < it } == true)) return false
         // Match the developer artwork gesture: consecutive taps within 500 ms.
@@ -187,8 +194,11 @@ internal class SecureLockEnforcer(private val platform: SecureLockPlatform) {
         if (locked) {
             relockDeadline = null
             gestureDeadline = null
-            taps = 0
-            lastTap = null
+            // The Accessibility blocker stays above a locked keyguard and keeps its tap streak.
+            if (surface != SecureLockSurface.ACCESSIBILITY) {
+                taps = 0
+                lastTap = null
+            }
         }
         if (surface == SecureLockSurface.APPLICATION && !locked && !pendingSystemLock &&
             (authenticationTransition || previousSurface != SecureLockSurface.APPLICATION) && gestureDeadline == null) {

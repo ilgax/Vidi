@@ -38,6 +38,25 @@ internal fun needsUsageStatsForegroundTracking(
     appBlockPolicyActive: Boolean,
 ): Boolean = vpnMonitoring || (appBlockPolicyActive && !accessibilityConnected)
 
+/** Hosts of Credential Manager and security-key UI that may cover the override Activity. */
+internal val LOCAL_OVERRIDE_CREDENTIAL_UI_PACKAGES = setOf(
+    "com.google.android.gms",
+    "com.android.credentialmanager",
+)
+
+/**
+ * While a requested credential surface has stopped the override Activity, a
+ * home screen or any launchable app in front means the student left the
+ * ceremony, so it is revoked rather than waiting for the deadline.
+ */
+internal fun leavesLocalOverride(
+    packageName: String,
+    ownPackage: String,
+    homePackages: Set<String>,
+    launchable: (String) -> Boolean,
+): Boolean = packageName != ownPackage && packageName !in LOCAL_OVERRIDE_CREDENTIAL_UI_PACKAGES &&
+    (packageName in homePackages || launchable(packageName))
+
 /** One enforcement owner per app process; a tunnel restart never replaces its state. */
 internal class EnforcementRuntime private constructor(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -251,6 +270,12 @@ internal class EnforcementRuntime private constructor(private val context: Conte
         activity?.finish()
     }
 
+    private fun homePackages(): Set<String> = runCatching {
+        context.packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0,
+        ).mapNotNull { it.activityInfo?.packageName }.toSet()
+    }.getOrDefault(emptySet())
+
     private fun validateOverrideActivity() {
         if (enforcer.ceremonyRevision == null) {
             val activity = overrideActivity
@@ -356,6 +381,10 @@ internal class EnforcementRuntime private constructor(private val context: Conte
     }
 
     fun onAccessibilityForeground(packageName: String) {
+        if (overrideActivity?.delegatedAway() == true && leavesLocalOverride(packageName, context.packageName,
+                homePackages(), { context.packageManager.getLaunchIntentForPackage(it) != null })) {
+            overrideToken?.let(::cancelLocalOverride)
+        }
         reconcileLock()
         if (enforcer.state.effectiveLocked) return
         // Our ordinary blocker creates its own window transition, not an app switch.
