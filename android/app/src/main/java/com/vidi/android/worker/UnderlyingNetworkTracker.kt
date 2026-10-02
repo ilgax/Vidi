@@ -41,6 +41,13 @@ internal interface UnderlyingNetworkProvider {
      * networks.
      */
     fun hasValidatedPhysicalInternet(): Boolean
+
+    /**
+     * Tells Android the current underlying network failed to reach the
+     * Internet so it re-runs validation; a stale VALIDATED flag then drops
+     * and the normal unvalidated-connectivity handling applies.
+     */
+    fun reportNoInternet() {}
 }
 
 /**
@@ -214,6 +221,12 @@ internal class UnderlyingNetworkTracker(
     private fun isStillUsable(network: Network): Boolean {
         val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
         return isUsableUnderlying(capabilities)
+    }
+
+    override fun reportNoInternet() {
+        val network = (currentUnderlyingNetwork() as? AndroidNetworkHandle)?.network ?: return
+        runCatching { connectivityManager.reportNetworkConnectivity(network, false) }
+            .onFailure { Log.w(TAG, "reportNetworkConnectivity failed", it) }
     }
 
     /** Validates a handle by resolving it to its Network capabilities. */
