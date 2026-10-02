@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     # android:apk-key-hash origin derived from the APK signing certificate.
     ANDROID_PACKAGE_NAME: str = "dev.ilgax.vidi"
     ANDROID_RELEASE_CERT_SHA256: str = ""
+    # Play re-signs Store installs with its app-signing key, so a Play build
+    # carries a different certificate than the direct-download APK.
+    ANDROID_PLAY_APP_SIGNING_CERT_SHA256: str = ""
 
     # Browser trust for HTTP API and WebSocket access — comma-separated exact
     # origins. The canonical Vidi origin and the alternate personalized frontend

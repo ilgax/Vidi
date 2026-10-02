@@ -51,11 +51,13 @@ login retains **Security Key or Passkey** and password-based recovery.
 Android uses Credential Manager. Build `VIDI_PASSKEY_ORIGIN` with the existing
 WebAuthn RP origin. On that HTTPS origin, `/.well-known/assetlinks.json` returns
 the app package (`ANDROID_PACKAGE_NAME`, normally `dev.ilgax.vidi`) and the
-configured `ANDROID_RELEASE_CERT_SHA256`. The fingerprint must identify the
-certificate signing the installed production APK; for Play-distributed builds,
-use the Play app-signing identity, not an upload key. The release workflow checks
-the direct APK against its intended signing certificate. Admin derives accepted
-`android:apk-key-hash:` origins exclusively from that configured identity.
+configured signing fingerprints. `ANDROID_RELEASE_CERT_SHA256` identifies the
+certificate signing the direct-download release APK. Play re-signs Store
+installs, so set `ANDROID_PLAY_APP_SIGNING_CERT_SHA256` to the Play Console
+app-signing certificate (never the upload key) when the app is distributed
+through Play. The release workflow checks the direct APK against its intended
+signing certificate. Admin derives accepted `android:apk-key-hash:` origins
+exclusively from those configured identities.
 Missing or malformed identity configuration fails explicitly. Debug certificates
 are never added to production trust. For development, use a separate RP, database,
 and runtime with that environment's explicitly chosen signing identity.

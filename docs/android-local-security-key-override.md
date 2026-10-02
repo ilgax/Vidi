@@ -92,8 +92,8 @@ until synchronization; a previously successful override of revision N remains
 valid for N, but future authentication uses the updated authorization.
 
 The RP identity and signing certificate association use the existing Admin
-`RP_ID`, `RP_ORIGIN`, `ANDROID_PACKAGE_NAME`, `ANDROID_RELEASE_CERT_SHA256` and
-Digital Asset Links deployment. No permissive debug origin is added.
+`RP_ID`, `RP_ORIGIN`, `ANDROID_PACKAGE_NAME`, `ANDROID_RELEASE_CERT_SHA256`,
+`ANDROID_PLAY_APP_SIGNING_CERT_SHA256` and Digital Asset Links deployment. No permissive debug origin is added.
 
 ## Offline assertion verification
 
