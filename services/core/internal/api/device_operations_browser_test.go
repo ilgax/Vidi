@@ -31,6 +31,7 @@ func TestDeviceOperationsBrowserFixture(t *testing.T) {
 	if dsn == "" || state == "" {
 		t.Skip("rendered-proxy fixture only")
 	}
+	ensureTestSecret(t)
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
 	require.NoError(t, err)

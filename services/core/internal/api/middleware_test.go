@@ -97,6 +97,33 @@ func TestRequireTeacher_InvalidJWT(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
+func TestValidateJWTokenRejectsUnissuedShapes(t *testing.T) {
+	t.Setenv("SECRET_KEY", "test-secret")
+	uid := uuid.New()
+	sign := func(method jwt.SigningMethod, claims jwt.MapClaims, secret string) string {
+		t.Helper()
+		raw, err := jwt.NewWithClaims(method, claims).SignedString([]byte(secret))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	exp := time.Now().Add(time.Hour).Unix()
+
+	_, err := validateJWToken(sign(jwt.SigningMethodHS256, jwt.MapClaims{"sub": uid.String(), "ver": 0, "exp": exp}, "test-secret"))
+	assert.NoError(t, err)
+
+	_, err = validateJWToken(sign(jwt.SigningMethodHS256, jwt.MapClaims{"sub": uid.String(), "ver": 0}, "test-secret"))
+	assert.Error(t, err, "token without exp must be rejected")
+
+	_, err = validateJWToken(sign(jwt.SigningMethodHS512, jwt.MapClaims{"sub": uid.String(), "ver": 0, "exp": exp}, "test-secret"))
+	assert.Error(t, err, "only HS256 is issued by Admin")
+
+	t.Setenv("SECRET_KEY", "")
+	_, err = validateJWToken(sign(jwt.SigningMethodHS256, jwt.MapClaims{"sub": uid.String(), "ver": 0, "exp": exp}, ""))
+	assert.Error(t, err, "an unset secret must not validate empty-key signatures")
+}
+
 func TestRequireTeacher_UserNotFound(t *testing.T) {
 	t.Setenv("SECRET_KEY", "test-secret")
 	uid := uuid.New()
