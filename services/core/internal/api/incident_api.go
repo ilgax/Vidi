@@ -437,7 +437,7 @@ func HandleIncidentDelete(w http.ResponseWriter, r *http.Request) {
 func HandleIncidentCounts(w http.ResponseWriter, r *http.Request) {
 	user := teacherFromCtx(r.Context())
 	var teacher, dev int
-	err := dbForContext(r.Context()).QueryRow(r.Context(), `SELECT count(*) FILTER(WHERE `+teacherIncidentScope+` AND `+teacherAttention+` AND NOT EXISTS(SELECT 1 FROM incident_acknowledgements k WHERE k.incident_id=i.id AND k.user_id=$1)),count(*) FILTER(WHERE $2='dev' AND i.audience IN ('dev','both') AND i.resolved_at IS NULL) FROM incidents i`, user.ID, user.Role).Scan(&teacher, &dev)
+	err := dbForContext(r.Context()).QueryRow(r.Context(), `SELECT count(*) FILTER(WHERE `+teacherIncidentScope+` AND `+teacherAttention+` AND NOT EXISTS(SELECT 1 FROM incident_acknowledgements k WHERE k.incident_id=i.id AND k.user_id=$1)),count(*) FILTER(WHERE $2='dev' AND i.audience IN ('dev','both') AND i.resolved_at IS NULL AND NOT EXISTS(SELECT 1 FROM incident_acknowledgements k WHERE k.incident_id=i.id AND k.user_id=$1)) FROM incidents i`, user.ID, user.Role).Scan(&teacher, &dev)
 	if err != nil {
 		http.Error(w, "counts unavailable", 500)
 		return
