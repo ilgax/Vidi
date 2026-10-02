@@ -97,6 +97,13 @@ class LocalWebAuthnTest {
         assertTrue(attempt.verify(withoutHandle.toString()))
     }
 
+    @Test fun playServicesDoubleEncodedHandleMustWrapTheOwner() {
+        val owner = LocalWebAuthnAttempt(verifier)
+        assertTrue(owner.verify(assertion(owner, user = b64(verifier.user_handle.toByteArray()))))
+        val other = LocalWebAuthnAttempt(verifier)
+        assertFalse(other.verify(assertion(other, user = b64(b64("other".toByteArray()).toByteArray()))))
+    }
+
     @Test fun ambiguousDuplicateMembersFailClosedEvenWithValidSignature() {
         val attempt = LocalWebAuthnAttempt(verifier)
         val response = assertion(attempt)
