@@ -29,4 +29,16 @@ class PasskeyErrorCodeTest {
             assertNotEquals(generic, devErrorText(com.vidi.android.worker.DevControlException(code)))
         }
     }
+
+    @Test fun failureDetailIsShownToDevelopers() {
+        val failure = GetPublicKeyCredentialDomException(NotReadableError(), "Key communication failed")
+        val detail = passkeyErrorDetail(failure)
+        assertTrue(detail, detail.contains(NotReadableError().type))
+        assertTrue(detail, detail.contains("Key communication failed"))
+        val text = devErrorText(com.vidi.android.worker.DevControlException("passkey_failed", detail))
+        assertTrue(text.startsWith("The security key or passkey request failed."))
+        assertTrue(text.endsWith("Details: $detail"))
+        assertFalse(devErrorText(com.vidi.android.worker.DevControlException("passkey_failed")).contains("Details"))
+        assertTrue(devErrorText(java.io.IOException("timeout")).endsWith("Details: IOException: timeout"))
+    }
 }

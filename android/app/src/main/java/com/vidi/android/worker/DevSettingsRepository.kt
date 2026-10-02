@@ -9,7 +9,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import retrofit2.Response
 
-class DevControlException(val code: String) : Exception(code)
+/** [detail] is diagnostic text shown to developers, never a secret. */
+class DevControlException(val code: String, val detail: String? = null) : Exception(code)
 
 fun <T> Response<DataResponse<T>>.devData(): T {
     if (!isSuccessful) {

@@ -130,7 +130,13 @@ private fun pointsCrossed(
     segmentProgressAtPoint(start, end, point, radius)?.let { index to it }
 }.sortedBy { it.second }.map { it.first }
 
-internal fun devErrorText(failure: Exception): String = when ((failure as? DevControlException)?.code) {
+internal fun devErrorText(failure: Exception): String {
+    val detail = (failure as? DevControlException)?.detail
+        ?: failure.takeIf { it !is DevControlException }?.let { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
+    return devErrorMessage(failure) + (detail?.takeIf { it.isNotBlank() }?.let { "\n\nDetails: $it" } ?: "")
+}
+
+private fun devErrorMessage(failure: Exception): String = when ((failure as? DevControlException)?.code) {
     "passkey_cancelled" -> "Passkey request cancelled. Try again when ready."
     "no_compatible_credential" -> "No compatible developer credential. Check the app association or use another security key."
     "dev_access_blocked" -> "Developer access is blocked for this device."
@@ -408,7 +414,13 @@ class DiagnosticActivity : ComponentActivity() {
             onUpdate = ::update,
             onRefresh = ::refresh,
             onClose = { finish() },
-            diagnostics = { com.vidi.android.ui.screens.VpnDiagnostics() },
+            diagnostics = {
+                Column {
+                    com.vidi.android.ui.screens.VpnDiagnostics()
+                    Spacer(Modifier.height(24.dp))
+                    com.vidi.android.ui.screens.AppLogs()
+                }
+            },
         )
     }
 
