@@ -43,7 +43,6 @@ func init() {
 }
 
 func loadCA() string {
-	// Try file paths
 	for _, path := range []string{
 		os.Getenv("CA_CERT_PATH"),
 		"vidi_ca.crt",
@@ -55,7 +54,6 @@ func loadCA() string {
 			}
 		}
 	}
-	// Try base64 env var
 	if b64 := os.Getenv("CA_CERT_PEM"); b64 != "" {
 		if data, err := base64.StdEncoding.DecodeString(b64); err == nil {
 			return string(data)
@@ -269,7 +267,6 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func generateDeviceP12(preDeviceID uuid.UUID) ([]byte, error) {
-	// Parse CA
 	caCertBlock, _ := pem.Decode([]byte(caCertPEM))
 	if caCertBlock == nil {
 		return nil, fmt.Errorf("failed to decode CA certificate PEM")
@@ -285,7 +282,6 @@ func generateDeviceP12(preDeviceID uuid.UUID) ([]byte, error) {
 	}
 	caKey, err := x509.ParsePKCS8PrivateKey(caKeyBlock.Bytes)
 	if err != nil {
-		// Try PKCS1
 		caKey, err = x509.ParsePKCS1PrivateKey(caKeyBlock.Bytes)
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse CA private key: %w", err)
@@ -296,7 +292,6 @@ func generateDeviceP12(preDeviceID uuid.UUID) ([]byte, error) {
 		return nil, fmt.Errorf("CA key is not RSA")
 	}
 
-	// Generate device key
 	deviceKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate device key: %w", err)

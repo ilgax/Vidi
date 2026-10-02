@@ -31,29 +31,21 @@
     "device_details": "Device details",
     "student_details": "Student details",
     "workspace_at_a_glance": "WORKSPACE AT A GLANCE",
-    "overview_description": "A clear view of your devices, network, and what needs attention.",
     "manage_students": "Students",
     "enroll_device": "Add a device",
-    "student_directory": "See all students",
-    "across_workspace": "Phones and tablets",
-    "open_attention": "See what needs you",
     "dns_queries": "Web requests",
     "priority_queue": "PRIORITY QUEUE",
     "all_caught_up": "All caught up",
     "review_alerts": "See all alerts",
     "people_and_devices": "PEOPLE & DEVICES",
-    "students_description": "Manage your students, organize groups, and explore their devices.",
     "monitor_and_respond": "MONITOR & RESPOND",
     "more_filters": "More filters",
     "login_headline": "Clarity.\nControl.\nPeace of mind.",
-    "login_description": "Your students, devices, and network. One focused workspace to see what matters and act with confidence.",
     "login_footer": "Built for a more focused learning environment.",
     "welcome_back": "Welcome back",
     "add_student": "Add student",
     "connect_devices": "CONNECT DEVICES",
-    "enrollment_description": "Issue secure enrollment codes and bring devices into your workspace.",
     "network_and_access": "NETWORK & ACCESS",
-    "controls_description": "Shape access with category policies, domain rules, and app controls.",
     "greeting_morning": "Good morning",
     "greeting_afternoon": "Good afternoon",
     "greeting_evening": "Good evening",
@@ -139,7 +131,6 @@
   },
   "web_activity": {
     "title": "Web activity",
-    "description": "Only confidently observed website visits are shown here.",
     "supported_android_note": "Only confirmed activity from supported Android devices is shown.",
     "visited": "{time} · {browser}",
     "empty": "No confirmed web activity in this period.",
@@ -182,7 +173,6 @@
   },
   "media_activity": {
     "title": "Media",
-    "description": "Observed playback on this device, not account history.",
     "total_label": "Total media time",
     "played": "{duration} played",
     "untitled": "Media playback",
@@ -267,7 +257,6 @@
       "clear_selection": "Clear selection",
       "category_tooltip": "{category}: {duration} per student ({percent})",
       "title": "Screen time",
-      "description": "Average daily screen time per student.",
       "average": "per student",
       "today": "today",
       "chart_label": "Average screen time per student: {duration}",
@@ -308,10 +297,8 @@
       "blocked": "Blocked",
       "all": "All",
       "breakdown": "Block breakdown",
-      "breakdown_description": "Every blocked query is counted once by its primary category, manual rule, or other metadata.",
       "breakdown_chart_label": "Blocked DNS queries by category",
       "top_domains": "Most visited sites",
-      "top_domains_description": "Most queried domains and their share of all queries.",
       "manual": "Manual rule",
       "other": "Other",
       "active_filter": "Filtering live rows",
@@ -442,7 +429,6 @@
       "add_manual": "Add app",
       "invalid_package": "Enter a valid Android package name.",
       "invalid_identifier": "Enter a valid app identifier for the selected platform.",
-      "inheritance_help": "Rules resolve field by field: device, then student, then teacher. Inherit leaves the broader value active; Disabled is an explicit override.",
       "observed": "Observed",
       "manual": "Manual",
       "empty": "No observed apps match this scope.",
@@ -489,7 +475,6 @@
       "err_load": "Failed to load app blocking policy.",
       "err_update": "Failed to update app blocking policy."
     },
-    "domain_help": "The longest matching explicit allow or block rule overrides category filtering. Student rules win at equal specificity.",
     "actions": {
       "block": "Block",
       "allow": "Allow"
@@ -500,7 +485,6 @@
       "global_setting": "Teacher-wide setting",
       "global_value": "Global",
       "developer_override": "Developer override: {mode}. Takes priority over teacher settings.",
-      "help": "Switch a category on to block those sites on students’ devices.",
       "dataset": "Dataset {version} · revision {revision}",
       "domains": "domains",
       "err_load": "Failed to load category policies.",
@@ -796,7 +780,6 @@
     },
     "integrity": {
       "title": "Integrity",
-      "description": "Server-verified Google Play Integrity state. This is a separate trust signal from the protection health reported by the app itself.",
       "never_ran": "No integrity verification has been recorded for this device yet.",
       "app_label": "App verified",
       "device_label": "Device trusted",
@@ -1156,11 +1139,9 @@
     "passkey": {
       "title": "Passkeys",
       "domain_label": "Passkey domain",
-      "domain_help": "These passkeys are bound to {host}.",
       "domain_other_origin": "Passkeys can only be added on {host}. Open that address to register a new passkey.",
       "manage_on_domain": "Manage passkeys on {host}",
       "registered": "Passkey Registered",
-      "description": "You can sign in without a password on this device.",
       "btn_removing": "Removing…",
       "btn_remove": "Remove",
       "no_passkey": "No passkey registered. Add one to securely sign in using your device's biometric authentication (fingerprint, face recognition) or PIN.",
@@ -1188,22 +1169,20 @@
     },
     "branding": {
       "title": "App branding",
-      "description": "Images your students' devices show instead of the app defaults. Changes reach devices on their next check-in.",
+      "description": "Changes reach students’ devices on their next check-in.",
       "loading": "Loading branding…",
       "err_load": "Branding could not be loaded.",
       "retry": "Try again",
       "app_default": "App default",
       "home_image": {
-        "title": "Home screen image",
-        "help": "Shown on the main screen of the Android app."
+        "title": "Home screen image"
       },
       "lock_image": {
         "title": "Default lock image",
-        "help": "Shown on a locked Android device when the lock has no image of its own. An image you pick for a single lock always takes precedence."
+        "help": "Used when a lock has no image of its own."
       },
       "app_block_image": {
-        "title": "App block image",
-        "help": "Shown on Android over an app you have blocked."
+        "title": "App block image"
       },
       "btn_upload": "Upload image",
       "btn_replace": "Replace",
@@ -1228,8 +1207,7 @@
       }
     },
     "language": {
-      "title": "Language",
-      "description": "Choose the language used by the Vidi dashboard."
+      "title": "Language"
     },
     "script": {
       "msg_saved": "Changes saved.",
@@ -1246,7 +1224,6 @@
   },
   "user_switch": {
     "title": "User-switch monitoring",
-    "scope": "Best-effort detection while Vidi active monitoring is running. No user identity or account count is collected.",
     "states": {
       "active": "Another user is active",
       "returned": "Monitored user returned",
@@ -1365,7 +1342,6 @@
     "seconds": "{count} second | {count} seconds",
     "title": "Alerts",
     "system": "System Alerts",
-    "intro": "See what needs attention and how monitoring recovered.",
     "system_intro": "System failures, current user impact and recovery evidence.",
     "attention": "Attention",
     "activity": "All Activity",
@@ -2189,7 +2165,6 @@
       "network": "Network protection"
     },
     "explanations": {
-      "healthy": "The required protection checks are active.",
       "device": "Protection needs attention. A component on this device needs checking.",
       "vidi": "Protection is temporarily unavailable. Vidi cannot currently verify all protection checks; the device is not the identified cause.",
       "offline": "Live protection cannot be confirmed. The device may be offline or has not provided enough recent information."

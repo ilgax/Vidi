@@ -1,5 +1,4 @@
 <template>
-  <!-- Android screen time -->
   <section
     class="card order-1 min-w-0 xl:col-span-2"
     :aria-busy="screenTimeLoading || screenTimeRefreshing"

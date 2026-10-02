@@ -23,7 +23,6 @@
   </div>
   <RouterView v-else />
 
-  <!-- FCM foreground notification toast -->
   <Transition name="fcm-toast">
     <div
       v-if="fcmToast"

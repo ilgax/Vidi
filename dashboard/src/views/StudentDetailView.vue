@@ -23,7 +23,6 @@
           <section class="surface schedule-summary"><div><h2>{{ $t('student_detail.schedules.title') }}</h2><p v-if="!schedules.length">{{ $t('student_detail.schedules.empty') }}</p><p v-for="schedule in schedules" :key="schedule.id">{{ fmtDays(schedule.days_of_week) }} · {{ schedule.start_time.slice(0, 5) }}–{{ schedule.end_time.slice(0, 5) }}</p></div><button class="text-action" @click="activeTab = 'policies'">{{ $t('refinement.manage_schedule') }}</button></section>
           <IncidentSummary :student-id="id" dense />
         </template>
-        <!-- Devices -->
         <section v-if="activeTab === 'devices'" class="space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <h2 class="section-title">{{ $t('student_detail.devices.title') }}</h2>
@@ -68,7 +67,6 @@
           </div>
         </section>
 
-        <!-- Schedules -->
         <section v-if="activeTab === 'policies'" class="space-y-3">
           <div class="flex items-center justify-between">
             <h2 class="section-title">{{ $t('student_detail.schedules.title') }}</h2>
@@ -95,7 +93,6 @@
         <IncidentSummary v-if="activeTab === 'alerts'" :student-id="id" dense />
       </div>
       <IssueTokenDialog :developer="auth.effectiveRole === 'dev'" v-if="showIssue" :student-id="id" :student-name="studentName" @close="showIssue = false" />
-      <!-- Add schedule modal -->
       <UiDialog v-if="showAddSchedule" :label="$t('student_detail.schedules.modal.title')" @close="showAddSchedule = false; scheduleError = ''">
         <div class="space-y-5">
           <h3 class="font-semibold text-lg text-slate-900 dark:text-white tracking-tight">{{ $t('student_detail.schedules.modal.title') }}</h3>

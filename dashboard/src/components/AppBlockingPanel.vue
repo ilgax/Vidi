@@ -36,7 +36,6 @@
           <input v-model="search" class="input w-full" type="search" :placeholder="$t('blocks.apps.search_placeholder')" />
         </label>
       </div>
-      <p v-if="platform !== 'ios'" class="text-xs text-slate-500 dark:text-slate-400">{{ $t('blocks.apps.inheritance_help') }}</p>
       <div class="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
         <label class="min-w-64 flex-1 space-y-1">
           <span class="field-label">{{ $t('blocks.apps.manual_identifier') }}</span>

@@ -61,7 +61,6 @@ func HandleDnsStream(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(64 * 1024)
 	_ = conn.SetReadDeadline(time.Time{})
 
-	// Ready to receive logs
 	for {
 		_, msg, err := conn.ReadMessage()
 		if err != nil {

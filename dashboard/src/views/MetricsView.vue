@@ -7,7 +7,6 @@
     </div>
 
     <template v-else-if="data">
-      <!-- DNS Plugin Metrics -->
       <section class="space-y-4">
         <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide border-b border-slate-200 dark:border-slate-800 pb-2">{{ $t('metrics.dns.title') }}</h3><p v-if="!dns.available" role="status" class="text-amber-700 dark:text-amber-300">{{ locale === 'tr' ? 'DNS ölçümleri şu anda kullanılamıyor.' : 'DNS measurements are currently unavailable.' }}</p>
         <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -38,7 +37,6 @@
         </div>
       </section>
 
-      <!-- Backend Metrics -->
       <section class="space-y-4 pt-4">
         <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide border-b border-slate-200 dark:border-slate-800 pb-2">{{ $t('metrics.backend.title') }}</h3>
         <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">

@@ -78,7 +78,6 @@ type deviceRow struct {
 }
 
 func runMonitorTask(ctx context.Context) {
-	// Skip monitoring if maintenance mode is ON
 	if on, _ := api.IsMaintenanceMode(ctx); on {
 		return
 	}

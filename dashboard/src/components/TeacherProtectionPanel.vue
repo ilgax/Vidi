@@ -15,7 +15,7 @@
         }}</span
       >
     </div>
-    <p v-if="status" class="text-sm">
+    <p v-if="status && status.classification !== 'healthy'" class="text-sm">
       {{ t('device_ia.explanations.' + status.classification) }}
     </p>
     <p v-else class="text-sm" role="status">{{ t('device_ia.unverified') }}</p>

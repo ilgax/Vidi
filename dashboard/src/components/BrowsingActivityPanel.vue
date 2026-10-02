@@ -3,7 +3,6 @@
     <div class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
       <div>
         <h2 class="compact-heading">{{ $t('web_activity.title') }}</h2>
-        <p class="mt-1 text-xs text-slate-400">{{ $t('web_activity.description') }}</p>
         <p v-if="studentId" class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ $t('web_activity.supported_android_note') }}</p>
       </div>
       <span v-if="expanded" class="text-xs text-slate-400">{{ $t('web_activity.loaded_count', { count: activities.length }) }}</span>

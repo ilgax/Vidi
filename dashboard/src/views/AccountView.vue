@@ -2,7 +2,6 @@
   <div class="max-w-2xl space-y-6">
     <div class="flex items-center justify-between gap-4"><h2 class="page-title">{{ $t('account.title') }}</h2><button type="button" class="btn-secondary" @click="logout"><UiIcon name="logout" />{{ $t('app.logout') }}</button></div>
 
-    <!-- Name & Password -->
     <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-6 space-y-5">
       <h3 class="section-title">{{ $t('account.name_pass.title') }}</h3>
 
@@ -67,12 +66,10 @@
     <DevAuthPolicy v-if="auth.user?.role === 'dev' && !auth.impersonateUser" />
     <BrandingSettings v-if="auth.effectiveRole === 'teacher'" />
 
-    <!-- Language -->
     <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-6 space-y-5">
       <h3 class="section-title">{{ $t('account.language.title') }}</h3>
 
       <div class="pt-1">
-        <p class="text-xs font-medium text-slate-600 dark:text-slate-400 leading-relaxed">{{ $t('account.language.description') }}</p>
         <select
           v-model="selectedLanguage"
           @change="changeLocale(selectedLanguage)"

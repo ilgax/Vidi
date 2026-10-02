@@ -154,7 +154,6 @@ func parseResponse(ip string, data map[string]interface{}) *IPInfo {
 	info.IsTor = getBool(data, "is_tor")
 	info.IsDatacenter = getBool(data, "is_datacenter")
 
-	// Classify
 	if info.IsTor {
 		info.IPType = "tor"
 	} else if info.IsVPN {

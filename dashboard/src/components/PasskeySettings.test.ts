@@ -146,7 +146,6 @@ describe('passkey domain binding', () => {
     const wrapper = await setup()
 
     expect(wrapper.get('#passkey-domain').text()).toBe('localhost')
-    expect(wrapper.text()).toContain('These passkeys are bound to localhost.')
     expect(wrapper.get('button').attributes('disabled')).toBeUndefined()
   })
 

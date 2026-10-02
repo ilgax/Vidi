@@ -59,7 +59,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
-        // Handle status bar color and icons
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         val deviceStore = DeviceStore(this)

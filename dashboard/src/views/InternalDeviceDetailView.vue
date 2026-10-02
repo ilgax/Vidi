@@ -1,7 +1,6 @@
 <template>
   <div class="space-y-4">
     <p v-if="deviceResource.error.value" role="status" class="text-xs text-amber-700">{{ $t('app.data_stale') }}</p>
-    <!-- Breadcrumbs -->
     <div class="flex flex-wrap items-center gap-1.5 text-xs">
       <RouterLink to="/students" class="font-medium text-slate-500 transition-colors hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200">&larr; {{ $t('device_detail.breadcrumbs.students') }}</RouterLink>
       <span class="text-slate-300 dark:text-slate-600">/</span>
@@ -14,7 +13,6 @@
       <span class="font-semibold text-slate-900 dark:text-slate-100">{{ deviceTitle }}</span>
     </div>
 
-    <!-- Skeleton loading -->
     <template v-if="loading">
       <div class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div class="skeleton h-4 w-16"></div>
@@ -30,7 +28,6 @@
     <template v-else-if="device">
       <div>
         <DeviceDeveloper :device-id="device.id" :udid="device.udid" class="mb-4" />
-        <!-- Compact device overview -->
         <section class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
             <div class="min-w-0">
@@ -112,7 +109,6 @@
       </section>
 
       <RemoteDevControls v-if="isDev && device.platform === 'android' && device.enrollment_status !== 'removed'" :key="device.id" :device-id="device.id" :blocked="!!device.dev_portal_blocked" />
-      <!-- Dev-only: dev portal access control -->
       <section
         v-if="isDev && device.platform === 'android'"
         class="space-y-2 rounded-md border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900"
@@ -204,7 +200,6 @@
       <div class="grid items-start gap-3 lg:grid-cols-2">
         <VpnRecoveryPanel v-if="device.platform === 'android' && device.enrollment_status === 'enrolled'" :device-id="device.id" :health="device.protection_health?.vpn_recovery" :reported-at="device.protection_health_reported_at" :dev="isDev" />
         <DnsRetryPanel v-if="showDnsRetry && device.enrollment_status === 'enrolled'" :device-id="device.id" :degraded="true" :dev="isDev" />
-        <!-- Remote management -->
         <section class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
             <h2 class="compact-heading">{{ $t('device_detail.remote.title') }}</h2>
@@ -330,7 +325,6 @@
       </section>
 
 
-      <!-- Android screen time -->
       <section
         v-if="device.platform === 'android'"
         class="card order-1 min-w-0 xl:col-span-2"
@@ -435,7 +429,6 @@
       </div>
 
 
-      <!-- iOS management status (MDM-installed profiles, inventory, apps) -->
       <section
         v-if="device && device.platform === 'ios'"
         class="space-y-3 rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
@@ -571,7 +564,6 @@
       </section>
 
       <div class="grid items-start gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-        <!-- DNS statistics -->
         <section v-if="dnsStats" class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
             <h2 class="compact-heading">{{ $t('device_detail.stats.title') }}</h2>

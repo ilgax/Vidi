@@ -61,7 +61,6 @@
         </table>
       </div>
 
-      <!-- Pagination -->
       <div v-if="filtered.length > PAGE_SIZE" class="flex items-center justify-between text-sm text-slate-500 dark:text-slate-400 px-1 pt-2">
         <span>{{ $t('tokens.pagination', { start: page * PAGE_SIZE + 1, end: Math.min((page + 1) * PAGE_SIZE, filtered.length), total: filtered.length }) }}</span>
         <div class="flex gap-2">
