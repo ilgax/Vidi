@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.routers.passkey import (
+    _decode_user_handle,
     _CHALLENGE_TTL,
     DeletePasskeyBody,
     _android_app_origins,
@@ -315,3 +316,20 @@ class TestInternalDevAuth:
         with pytest.raises(HTTPException) as rejected:
             _internal_dev_auth(self._request("internal-tést".encode("latin-1")))
         assert rejected.value.status_code == 403
+
+
+def test_user_handle_accepts_browser_and_android_encodings():
+    owner = b"fc7651bf-8966-465c-9be9-74f4e5d56ec7"
+    browser = "ZmM3NjUxYmYtODk2Ni00NjVjLTliZTktNzRmNGU1ZDU2ZWM3"
+    android = "Wm1NM05qVXhZbVl0T0RrMk5pMDBOalZqTFRsaVpUa3ROelJtTkdVMVpEVTJaV00z"
+
+    assert _decode_user_handle(browser) == owner
+    assert _decode_user_handle(android) == owner
+
+
+def test_user_handle_only_unwraps_to_an_account_id():
+    single = base64.urlsafe_b64encode(b"not-an-account").decode().rstrip("=")
+    double = base64.urlsafe_b64encode(single.encode()).decode().rstrip("=")
+
+    assert _decode_user_handle(double) == single.encode()
+    assert _decode_user_handle("%%%") == b""

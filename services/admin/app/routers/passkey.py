@@ -569,6 +569,37 @@ class _AuthCompleteBody(BaseModel):
     credential: dict[str, Any]
 
 
+_BASE64URL_ALPHABET = frozenset(
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+)
+
+
+def _decode_user_handle(raw: str) -> bytes:
+    """Decode an assertion userHandle, undoing Android's extra encoding layer.
+
+    Android Credential Manager returns base64url(base64url(user.id)) where
+    browsers return base64url(user.id). The handle is not covered by the
+    assertion signature, so unwrapping one more layer only changes which
+    spelling of the same owner ID is compared; the signature still binds
+    the stored credential.
+    """
+    try:
+        handle = base64url_to_bytes(raw)
+    except ValueError:
+        return b""
+    if handle and set(handle) <= _BASE64URL_ALPHABET:
+        try:
+            inner = base64url_to_bytes(handle.decode("ascii"))
+        except ValueError:
+            return handle
+        try:
+            uuid.UUID(inner.decode("ascii"))
+        except (UnicodeDecodeError, ValueError):
+            return handle
+        return inner
+    return handle
+
+
 async def _verify_authentication(
     body: _AuthCompleteBody,
     session: AsyncSession,
@@ -616,10 +647,7 @@ async def _verify_authentication(
         raise HTTPException(status_code=failure_status, detail="Passkey not recognised")
 
     if user_handle_raw:
-        try:
-            user_handle_bytes = base64url_to_bytes(user_handle_raw)
-        except ValueError:
-            user_handle_bytes = b""
+        user_handle_bytes = _decode_user_handle(user_handle_raw)
         if user_handle_bytes != str(stored.user_id).encode():
             # The handle is the owner's account ID, not a secret; logging its
             # shape tells an encoding mismatch apart from a foreign credential.
