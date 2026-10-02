@@ -938,6 +938,28 @@ class _LocalLockDesignation(BaseModel):
     credential_id: uuid.UUID | None
 
 
+@router.get("/secure-lock-credential")
+async def secure_lock_credential(
+    request: Request,
+    user: Annotated[User, Depends(_passkey_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    """The deployment-wide offline override designation, for the dashboard."""
+    _elevation_user(request, user)
+    row = (
+        await session.execute(
+            text("""SELECT version,credential_id
+        FROM secure_lock_override_authorization WHERE singleton""")
+        )
+    ).one()
+    return DataResponse(
+        data={
+            "version": row.version,
+            "credential_id": str(row.credential_id) if row.credential_id else None,
+        }
+    )
+
+
 @router.put("/secure-lock-credential")
 async def designate_secure_lock_credential(
     request: Request,

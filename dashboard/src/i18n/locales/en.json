@@ -2271,7 +2271,14 @@
     "refresh": "Refresh",
     "stale_revision": "Another change arrived. The latest state is loaded; review it before editing again.",
     "invalid_packages": "Enter valid Android package names, with at most 500 packages.",
-    "loading": "Loading developer settings…"
+    "loading": "Loading developer settings…",
+    "override_key_title": "Lock override security key",
+    "override_key_description": "The one security key that can override a Secure Lock on Android devices, even offline. Devices pick up a change on their next check-in.",
+    "override_key_none": "None (override disabled)",
+    "override_key_save": "Save override key",
+    "override_key_saved": "Override key saved.",
+    "override_key_load_failed": "Could not load the override key. Retry when connected.",
+    "override_key_save_failed": "Could not save the override key. The key must be yours and supported for offline verification."
   },
   "app_history": {
     "title": "App history",

@@ -2271,7 +2271,14 @@
     "refresh": "Yenile",
     "stale_revision": "Başka bir değişiklik geldi. Son durum yüklendi; düzenlemeden önce kontrol edin.",
     "invalid_packages": "En fazla 500 geçerli Android paket adı girin.",
-    "loading": "Geliştirici ayarları yükleniyor…"
+    "loading": "Geliştirici ayarları yükleniyor…",
+    "override_key_title": "Kilit geçersiz kılma güvenlik anahtarı",
+    "override_key_description": "Android cihazlarda Güvenli Kilidi çevrimdışıyken bile geçersiz kılabilen tek güvenlik anahtarı. Cihazlar değişikliği bir sonraki bağlantılarında alır.",
+    "override_key_none": "Yok (geçersiz kılma kapalı)",
+    "override_key_save": "Geçersiz kılma anahtarını kaydet",
+    "override_key_saved": "Geçersiz kılma anahtarı kaydedildi.",
+    "override_key_load_failed": "Geçersiz kılma anahtarı yüklenemedi. Bağlandığınızda tekrar deneyin.",
+    "override_key_save_failed": "Geçersiz kılma anahtarı kaydedilemedi. Anahtar size ait olmalı ve çevrimdışı doğrulamayı desteklemelidir."
   },
   "app_history": {
     "title": "Uygulama geçmişi",
