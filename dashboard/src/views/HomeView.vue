@@ -105,7 +105,7 @@
                   <td class="domain-name" :title="domain.domain"><span class="domain-identity"><DomainIcon :domain="domain.domain" /><span class="truncate">{{ domain.domain }}</span></span></td>
                   <td class="numeric">{{ domain.count.toLocaleString() }}</td>
                   <td class="numeric" :class="domain.blocked_count > 0 ? 'text-rose-600 dark:text-rose-300' : 'text-slate-400 dark:text-slate-500'">{{ domain.blocked_count > 0 ? domain.blocked_count.toLocaleString() : '—' }}</td>
-                  <td class="numeric domain-share"><span class="share-value">{{ topDomainPercent(domain) }}</span><span class="share-bar" aria-hidden="true"><span :style="{ width: `${(dnsQueryShare(domain.count, dnsTotal ?? 0) * 100).toFixed(1)}%` }"></span></span></td>
+                  <td class="numeric domain-share"><span class="share-value">{{ topDomainPercent(domain) }}</span><span class="share-bar" aria-hidden="true"><span :style="{ width: `${(dnsQueryShare(domain.count, topDomainsTotal) * 100).toFixed(1)}%` }"></span></span></td>
                 </tr>
               </tbody>
             </table>
@@ -296,6 +296,7 @@ const dnsFilters: ReadonlyArray<{value: DnsStatusFilter; labelKey: string}> = [
 const dnsTotal = computed(() => dnsSnapshot.value?.total ?? null)
 const dnsBlocked = computed(() => dnsSnapshot.value?.blocked ?? null)
 const topDomains = computed(() => (dnsSnapshot.value?.top_domains ?? []).slice(0, 4))
+const topDomainsTotal = computed(() => topDomains.value.reduce((sum, domain) => sum + domain.count, 0))
 const percentFormatter = computed(() => new Intl.NumberFormat(locale.value, {style: 'percent', maximumFractionDigits: 1}))
 const displayedDnsActivity = computed(() => {
   const chart = dnsSnapshot.value?.chart
@@ -536,7 +537,7 @@ function formatActivityTooltip(point: DnsActivityPoint): string {
 }
 
 function topDomainPercent(domain: {count: number}): string {
-  return percentFormatter.value.format(dnsQueryShare(domain.count, dnsTotal.value ?? 0))
+  return percentFormatter.value.format(dnsQueryShare(domain.count, topDomainsTotal.value))
 }
 
 async function clearDnsLogs() {
