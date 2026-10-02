@@ -18,12 +18,13 @@ import (
 	"testing"
 	"time"
 
-	"core/internal/db"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+
+	"core/internal/db"
 )
 
 func TestDeviceOperationsBrowserFixture(t *testing.T) {
@@ -103,8 +104,8 @@ func TestDeviceOperationsBrowserFixture(t *testing.T) {
 		logMu.Lock()
 		f, e := os.OpenFile(filepath.Join(state, "requests.jsonl"), os.O_APPEND|os.O_WRONLY, 0600)
 		if e == nil {
-			f.Write(append(entry, '\n'))
-			f.Close()
+			_, _ = f.Write(append(entry, '\n'))
+			_ = f.Close()
 		}
 		logMu.Unlock()
 		router.ServeHTTP(w, r)

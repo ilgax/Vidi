@@ -30,7 +30,7 @@ func TestWSSubscriptionsPostgresMixedOwnersAndTransferAtWrite(t *testing.T) {
 			errors <- e
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		c := &Client{TeacherID: f.teacher.String(), Conn: conn, v2: newWSV2()}
 		c.v2.generation = 1
 		c.v2.subscriptions = []resolvedSubscription{{wsSubscription: wsSubscription{Topic: "dns_log", Scope: wsScope{Authorized: true}}}}
@@ -56,7 +56,7 @@ func TestWSSubscriptionsPostgresMixedOwnersAndTransferAtWrite(t *testing.T) {
 	defer server.Close()
 	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
 	require.NoError(t, err)
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
 	_, body, err := conn.ReadMessage()
 	require.NoError(t, err)
