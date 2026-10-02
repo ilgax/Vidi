@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -124,20 +123,13 @@ func (c *countingDB) Begin(ctx context.Context) (pgx.Tx, error) {
 	return starter.Begin(ctx)
 }
 
+// mediaActivityTablePrefix matches both media_activity and media_activities.
+const mediaActivityTablePrefix = "media_activit" //nolint:misspell // deliberate table-name prefix
+
 func (c *countingDB) counts() (int, int, []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.queries), c.execs, append([]string(nil), c.queries...)
-}
-
-func (c *countingDB) readsMediaTables() bool {
-	_, _, statements := c.counts()
-	for _, statement := range statements {
-		if strings.Contains(statement, "media_activit") {
-			return true
-		}
-	}
-	return false
 }
 
 func newOverviewAggregateFixture(t *testing.T) (incidentFixture, *countingDB, *pgxpool.Pool) {
@@ -285,7 +277,7 @@ func TestOverviewScreenTimePostgresParityWithSharedFixture(t *testing.T) {
 			require.Zero(t, execs)
 			require.LessOrEqual(t, queryCount, 8)
 			for _, statement := range statements {
-				require.NotContains(t, statement, "media_activit")
+				require.NotContains(t, statement, mediaActivityTablePrefix)
 			}
 			require.NotContains(t, response.Body.String(), "enrollment_generation")
 			require.NotContains(t, response.Body.String(), "Fixture")
@@ -480,7 +472,7 @@ func TestOverviewScreenTimePostgresScopeMediaIndependenceAndReadOnly(t *testing.
 	require.Zero(t, execs)
 	require.LessOrEqual(t, queryCount, 8)
 	for _, statement := range statements {
-		require.NotContains(t, statement, "media_activit")
+		require.NotContains(t, statement, mediaActivityTablePrefix)
 	}
 
 	// The expired pending row is untouched: the endpoint is strictly read-only.
@@ -502,7 +494,7 @@ func TestOverviewScreenTimePostgresScopeMediaIndependenceAndReadOnly(t *testing.
 	afterCount, _, afterStatements := counter.counts()
 	require.Equal(t, 4, afterCount-countBeforeMediaRead, "media rows must not change the read budget")
 	for _, statement := range afterStatements {
-		require.NotContains(t, statement, "media_activit")
+		require.NotContains(t, statement, mediaActivityTablePrefix)
 	}
 
 	// Other teachers never see this scope.
@@ -592,6 +584,6 @@ func TestOverviewScreenTimeMigratedSchemaProbe(t *testing.T) {
 	require.Zero(t, execs)
 	require.LessOrEqual(t, queryCount, 8)
 	for _, statement := range statements {
-		require.NotContains(t, statement, "media_activit")
+		require.NotContains(t, statement, mediaActivityTablePrefix)
 	}
 }

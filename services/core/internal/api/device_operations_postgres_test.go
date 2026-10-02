@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/jackc/pgx/v5"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,15 +18,18 @@ import (
 	"testing"
 	"time"
 
-	"core/internal/db"
-	"core/internal/security"
-	"core/relaysecure"
+	"github.com/jackc/pgx/v5"
+
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+
+	"core/internal/db"
+	"core/internal/security"
+	"core/relaysecure"
 )
 
 // Invoked only by the production Alembic-chain fixture in Admin. Never uses
@@ -643,7 +645,7 @@ func TestDeviceOperationsMigratedSchemaProbe(t *testing.T) {
 		defer server.Close()
 		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), http.Header{"Origin": []string{"https://fixture.example"}})
 		require.NoError(t, err)
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		require.NoError(t, conn.SetReadDeadline(time.Now().Add(10*time.Second)))
 		require.NoError(t, conn.WriteJSON(map[string]any{"type": "auth", "token": token, "protocol_version": 2}))
 		var message map[string]any

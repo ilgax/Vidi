@@ -436,7 +436,7 @@ func testPersistentIOSSecureLock(t *testing.T, pool *pgxpool.Pool, student, teac
 		request.SetBasicAuth("nanomdm", nanomdmWebhookKey)
 		response, e = http.DefaultClient.Do(request)
 		require.NoError(t, e)
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		require.Equal(t, http.StatusGone, response.StatusCode)
 	})
 

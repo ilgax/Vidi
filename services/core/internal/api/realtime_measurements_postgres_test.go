@@ -4,10 +4,8 @@ package api
 
 import (
 	"context"
-	"core/internal/db"
 	"encoding/json"
 	"fmt"
-	"github.com/jackc/pgx/v5"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,9 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"core/internal/db"
+
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 )
@@ -149,10 +150,10 @@ func measureRealtimePostgres(t *testing.T, pool *pgxpool.Pool) {
 								var rows []map[string]any
 								if frame.Type == "dns_log" {
 									var row map[string]any
-									json.Unmarshal(frame.Data, &row)
+									_ = json.Unmarshal(frame.Data, &row)
 									rows = append(rows, row)
 								} else {
-									json.Unmarshal(frame.Data, &rows)
+									_ = json.Unmarshal(frame.Data, &rows)
 								}
 								v.m.RawRows += len(rows)
 								for _, row := range rows {
@@ -255,7 +256,7 @@ func measureRealtimePostgres(t *testing.T, pool *pgxpool.Pool) {
 					}
 				}
 				for _, v := range viewers {
-					v.conn.Close()
+					_ = v.conn.Close()
 					<-v.done
 				}
 				server.Close()

@@ -13,12 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"core/internal/db"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+
+	"core/internal/db"
 )
 
 // Invoked by the Admin production migration-chain fixture. The same handlers
