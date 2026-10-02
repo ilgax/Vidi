@@ -15,6 +15,7 @@ results live in Git history, not here.
 | [Android VPN resilience](android-vpn-resilience-v2.md) | VPN recovery and DNS fallback |
 | [Android media activity](android-media-activity.md) | Playback collection and privacy |
 | [Temporary app access](android-app-access.md) | Student requests and teacher grants |
+| [App history](app-history.md) | Installed and removed apps on Android and iOS |
 | [Browsing classification](browser-aware-dns-classification.md) | DNS-derived browsing evidence and its limits |
 | [Developer controls](developer-controls.md) | Android developer authentication and remote settings |
 | [Passkeys](passkeys.md) | Multiple passkeys per account and domain binding |

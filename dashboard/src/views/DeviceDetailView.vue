@@ -250,6 +250,11 @@
               }}
             </p>
           </section>
+          <DeviceAppHistoryPanel
+            :key="id"
+            :device-id="id"
+            :platform="device.platform"
+          />
           <IOSCompliancePanel
             v-if="device.platform === 'ios'"
             :device-id="id"
@@ -327,6 +332,7 @@ import ActivityFeed from '../components/ActivityFeed.vue'
 import DeviceRemoteManagement from '../components/DeviceRemoteManagement.vue'
 import AppBlockingPanel from '../components/AppBlockingPanel.vue'
 import IOSCompliancePanel from '../components/IOSCompliancePanel.vue'
+import DeviceAppHistoryPanel from '../components/DeviceAppHistoryPanel.vue'
 import IncidentSummary from '../components/IncidentSummary.vue'
 const route = useRoute(),
   router = useRouter(),

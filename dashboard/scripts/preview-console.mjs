@@ -188,6 +188,16 @@ async function api(req, res) {
     return send({classification: offline ? 'offline' : 'healthy', state: offline ? 'unavailable' : 'active', checks: ['management', 'restrictions', 'dns', 'network'].map(name => ({name, state: offline ? 'unavailable' : 'active'})), can_retry: true, can_relaunch: false, can_retry_dns: false, can_repair_profile: false})
   }
   if (path.endsWith('/apps-summary')) return send({count: 74, refreshed_at: ago(2)})
+  if (path.endsWith('/apps/history')) {
+    const events = [
+      {id: 5, app_id: 'com.roblox.client', name: 'Roblox', event: 'installed', occurred_at: ago(95), detected_at: ago(80), window_start: ago(110)},
+      {id: 4, app_id: 'com.zhiliaoapp.musically', name: 'TikTok', event: 'removed', occurred_at: null, detected_at: ago(80), window_start: ago(110)},
+      {id: 3, app_id: 'org.khanacademy.android', name: 'Khan Academy', event: 'installed', occurred_at: null, detected_at: ago(26 * 60), window_start: ago(50 * 60)},
+      {id: 2, app_id: 'com.discord', name: 'Discord', event: 'installed', occurred_at: ago(3 * 24 * 60), detected_at: ago(3 * 24 * 60 - 10), window_start: ago(3 * 24 * 60 + 15)},
+    ]
+    res.writeHead(200, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'})
+    return res.end(JSON.stringify({data: events, meta: {next_before: null, last_snapshot_at: ago(80)}}))
+  }
   if (path === '/teacher/app-blocking') return send({apps: [{package_name: 'com.google.android.youtube', app_label: 'YouTube', observed: true, rules: {}}, {package_name: 'com.android.chrome', app_label: 'Chrome', observed: true, rules: {}}]})
   if (path === '/teacher/activity/network-summary') return send({totals: {uploaded: 12300, downloaded: 34500}, series: [{start: ago(30), bytes: 25000}, {start: ago(15), bytes: 12000}], destinations: [{name: 'youtube.com', uploaded: 12300, downloaded: 34500, connections: 12, blocked: 0}]})
   if (path === '/teacher/activity' || path === '/teacher/activity/recent') {

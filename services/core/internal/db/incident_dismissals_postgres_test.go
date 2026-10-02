@@ -48,7 +48,7 @@ CREATE TABLE incident_acknowledgements(incident_id uuid,user_id uuid,acknowledge
 		_, err = pool.Exec(ctx, "INSERT INTO publish_schema_migrations(name) VALUES($1)", fmt.Sprintf("%03d_ios_mdm", i+1))
 		require.NoError(t, err)
 	}
-	for _, name := range []string{"alerts_v2_20260908", "alerts_v2_review_20260908", "ios_app_compliance_20260908", "ios_compliance_observation_time_20260909", "android_vpn_resilience_20260909", "native_companion_retirement_20260909", "android_app_access_20260910", "student_transfer_history_20260911", "device_blackbox_20260915", "relay_sensitive_commands_20260916", "ios_app_remediation_20260916", "ios_profile_integrity_20260916", "android_dns_retry_20260919", "device_operations_20260922", "runner_health_expectations_20260925", "ios_secure_lock_20261001"} {
+	for _, name := range []string{"alerts_v2_20260908", "alerts_v2_review_20260908", "ios_app_compliance_20260908", "ios_compliance_observation_time_20260909", "android_vpn_resilience_20260909", "native_companion_retirement_20260909", "android_app_access_20260910", "student_transfer_history_20260911", "device_blackbox_20260915", "relay_sensitive_commands_20260916", "ios_app_remediation_20260916", "ios_profile_integrity_20260916", "android_dns_retry_20260919", "device_operations_20260922", "runner_health_expectations_20260925", "ios_secure_lock_20261001", "device_app_history_20261002"} {
 		_, err = pool.Exec(ctx, "INSERT INTO publish_schema_migrations(name) VALUES($1)", name)
 		require.NoError(t, err)
 	}

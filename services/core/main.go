@@ -141,6 +141,7 @@ func main() {
 	api.StartDeviceOperationNotifications(bgCtx)
 	api.StartRelayReconciler(bgCtx)
 	api.StartProfileIntegrityRefresh(bgCtx)
+	api.StartAppHistoryRefresh(bgCtx)
 	api.StartDatabaseCapacityMonitor(bgCtx)
 	if err := api.StartIOSComplianceWorker(bgCtx); err != nil {
 		slog.Error("iOS app compliance startup failed", "err", err)
@@ -192,6 +193,7 @@ func main() {
 		r.Post("/api/mdm/secure-lock/delivery", api.HandleIOSLockDelivery)
 		r.Post("/api/mdm/checkin", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleCheckin))
 		r.Post("/api/mdm/checkin/screen-time", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleScreenTimeCheckin))
+		r.Post("/api/mdm/checkin/apps", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleAppSnapshotCheckin))
 		r.Post("/api/mdm/checkin/media-activity", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleMediaActivityCheckin))
 		r.Put("/api/mdm/checkin/media-assets/{sha256}", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleMediaAssetCheckin))
 		r.Post("/api/mdm/app-access", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDeviceCreateAccess))
@@ -239,6 +241,7 @@ func main() {
 		r.Get("/api/teacher/devices/{id}", api.HandleTeacherGetDevice)
 		r.Get("/api/teacher/devices/{id}/protection", api.HandleTeacherProtection)
 		r.Get("/api/teacher/devices/{id}/apps-summary", api.HandleTeacherAppsSummary)
+		r.Get("/api/teacher/devices/{id}/apps/history", api.HandleTeacherAppHistory)
 		r.Get("/api/teacher/devices/{id}/relay", api.HandleGetRelay)
 		r.Put("/api/teacher/devices/{id}/relay", api.HandleSetRelay)
 		r.Get("/api/teacher/devices/{id}/network-activity", api.HandleRelayActivity)
