@@ -7,7 +7,7 @@ import pytest
 from jose import jwt
 
 from app.config import settings
-from app.core.security import create_access_token, maybe_refresh_token
+from app.core.security import create_access_token, maybe_refresh_token, verify_token
 
 
 class TestMaybeRefreshToken:
@@ -86,6 +86,14 @@ class TestMaybeRefreshToken:
             algorithm=settings.ALGORITHM,
         )
         assert maybe_refresh_token(forged, expected_auth_version=0) is None
+
+    def test_rejects_token_without_expiry(self):
+        unbounded = jwt.encode(
+            {"sub": "user-abc", "ver": 0},
+            settings.SECRET_KEY,
+            algorithm=settings.ALGORITHM,
+        )
+        assert verify_token(unbounded) is None
 
     def test_rejects_garbage_input(self):
         assert maybe_refresh_token("not-a-jwt", expected_auth_version=0) is None

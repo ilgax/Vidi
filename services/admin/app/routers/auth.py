@@ -72,10 +72,11 @@ async def me(
 
 
 class AccountUpdate(BaseModel):
-    current_password: str
+    current_password: str = Field(max_length=1024)
     new_name: str | None = None
     new_surname: str | None = None
-    new_password: str | None = None
+    # Empty means unchanged; the bound matches teacher creation.
+    new_password: str | None = Field(default=None, max_length=1024)
 
 
 class FcmTokenUpdate(BaseModel):

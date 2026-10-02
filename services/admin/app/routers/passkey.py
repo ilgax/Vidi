@@ -708,8 +708,10 @@ async def auth_complete(
 
 
 def _internal_dev_auth(request: Request) -> None:
+    # Bytes, not str: compare_digest raises TypeError on non-ASCII text.
     if not settings.INTERNAL_API_KEY or not hmac.compare_digest(
-        request.headers.get("X-Internal-Key", ""), settings.INTERNAL_API_KEY
+        request.headers.get("X-Internal-Key", "").encode(),
+        settings.INTERNAL_API_KEY.encode(),
     ):
         raise HTTPException(403, "Internal authentication required")
 

@@ -17,6 +17,7 @@ from app.routers.passkey import (
     _AuthCompleteBody,
     _DevTransactionComplete,
     _get_rp_params,
+    _internal_dev_auth,
     _pop_challenge,
     _RegisterCompleteRequest,
     _store_challenge,
@@ -264,3 +265,32 @@ async def test_passkey_token_uses_authenticated_user_auth_version():
     )
     assert stored.sign_count == 4
     session.commit.assert_awaited_once()
+
+
+class TestInternalDevAuth:
+    @staticmethod
+    def _request(value: bytes):
+        from starlette.requests import Request
+
+        return Request({"type": "http", "headers": [(b"x-internal-key", value)]})
+
+    def test_accepts_only_the_configured_key(self, monkeypatch):
+        from fastapi import HTTPException
+
+        from app.config import settings
+
+        monkeypatch.setattr(settings, "INTERNAL_API_KEY", "internal-test")
+        _internal_dev_auth(self._request(b"internal-test"))
+        with pytest.raises(HTTPException) as wrong:
+            _internal_dev_auth(self._request(b"internal-other"))
+        assert wrong.value.status_code == 403
+
+    def test_non_ascii_key_is_rejected_not_an_error(self, monkeypatch):
+        from fastapi import HTTPException
+
+        from app.config import settings
+
+        monkeypatch.setattr(settings, "INTERNAL_API_KEY", "internal-test")
+        with pytest.raises(HTTPException) as rejected:
+            _internal_dev_auth(self._request("internal-tést".encode("latin-1")))
+        assert rejected.value.status_code == 403
