@@ -1,5 +1,5 @@
 # Build from repository root: the canonical evaluator/category index lives in DNS.
-FROM golang:1.26.5-alpine AS build
+FROM golang:1.26.8-alpine AS build
 WORKDIR /src/dns
 COPY services/dns/ ./
 RUN go run ./cmd/category-index -manifest data/manifest.json -output /tmp/categories.db -fetch

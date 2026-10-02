@@ -1,6 +1,6 @@
 module dns
 
-go 1.26.3
+go 1.26.8
 
 require (
 	codeberg.org/miekg/dns v0.6.74
