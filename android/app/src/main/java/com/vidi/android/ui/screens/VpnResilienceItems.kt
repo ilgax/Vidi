@@ -1,14 +1,5 @@
 package com.vidi.android.ui.screens
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -25,7 +16,7 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-private fun rememberVpnHealth(): Pair<VpnRecoveryHealth, () -> Unit> {
+internal fun rememberVpnHealth(): Pair<VpnRecoveryHealth, () -> Unit> {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val active by VidiVpnService.connectionState.collectAsState()
@@ -62,42 +53,17 @@ internal fun alwaysOnCheck(state: String, openSettings: () -> Unit): ProtectionC
     onRepair = if (state == "enabled" || state == "unsupported") null else openSettings,
 )
 
-@Composable
-internal fun VpnDiagnostics() {
-    val (h, refresh) = rememberVpnHealth()
-    val palette = com.vidi.android.ui.theme.LocalVidiPalette.current
+/** VPN resilience state as plain lines for the developer Logs card. */
+internal fun vpnDiagnosticLines(h: VpnRecoveryHealth): List<String> {
     fun at(value: Long?): String = value?.let { DateFormat.getDateTimeInstance().format(Date(it)) } ?: "unknown"
-    Column {
-        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text("VPN diagnostics", style = MaterialTheme.typography.titleLarge, modifier = androidx.compose.ui.Modifier.weight(1f))
-            TextButton(onClick = refresh) { Text("Refresh") }
-        }
-        val lines = listOf(
-            "Build: ${h.app_version} (${h.version_code}) / ${h.build_id}; API ${h.api_level}; recovery v${h.capability_version}",
-            "Tunnel: ${h.tunnel_active}; service alive: ${h.service_present}; monitoring expected: ${h.monitoring_expected}",
-            "Consent last observed: ${h.consent}",
-            "Always-on: ${h.always_on_state}; last verified: ${h.always_on_last_verified}; lockdown: ${h.lockdown_last_verified}; ${at(h.verified_at_ms)}",
-            "Last established: ${at(h.last_established_at_ms)}",
-            "Last interruption: ${h.interruptions.lastOrNull()?.reason ?: "none"} / ${at(h.interruptions.lastOrNull()?.at_ms)}",
-            "Last recovery: ${h.last_result ?: "none"}; next attempt: ${if (h.retry_at_ms > 0) at(h.retry_at_ms) else "ready"}",
-            "Repeated interruptions: ${h.repeated_interruptions}; possible conflict: ${h.possible_vpn_conflict}",
-        ) + h.history.asReversed().map { "${at(it.at_ms)} ${it.reason}: ${it.result}; retry ${it.retry_after_ms} ms" }
-        androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(8.dp))
-        androidx.compose.material3.Surface(
-            color = palette.surfaceSubtle,
-            shape = MaterialTheme.shapes.small,
-            modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
-        ) {
-            Column(androidx.compose.ui.Modifier.padding(14.dp)) {
-                lines.forEach {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 12.sp),
-                        color = palette.ink,
-                        modifier = androidx.compose.ui.Modifier.padding(vertical = 3.dp),
-                    )
-                }
-            }
-        }
-    }
+    return listOf(
+        "Build: ${h.app_version} (${h.version_code}) / ${h.build_id}; API ${h.api_level}; recovery v${h.capability_version}",
+        "Tunnel: ${h.tunnel_active}; service alive: ${h.service_present}; monitoring expected: ${h.monitoring_expected}",
+        "Consent last observed: ${h.consent}",
+        "Always-on: ${h.always_on_state}; last verified: ${h.always_on_last_verified}; lockdown: ${h.lockdown_last_verified}; ${at(h.verified_at_ms)}",
+        "Last established: ${at(h.last_established_at_ms)}",
+        "Last interruption: ${h.interruptions.lastOrNull()?.reason ?: "none"} / ${at(h.interruptions.lastOrNull()?.at_ms)}",
+        "Last recovery: ${h.last_result ?: "none"}; next attempt: ${if (h.retry_at_ms > 0) at(h.retry_at_ms) else "ready"}",
+        "Repeated interruptions: ${h.repeated_interruptions}; possible conflict: ${h.possible_vpn_conflict}",
+    ) + h.history.asReversed().map { "${at(it.at_ms)} ${it.reason}: ${it.result}; retry ${it.retry_after_ms} ms" }
 }

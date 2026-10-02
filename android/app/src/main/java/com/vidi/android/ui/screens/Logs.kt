@@ -50,28 +50,35 @@ private suspend fun readAppLog(warningsOnly: Boolean): List<String> = withContex
     }.getOrElse { listOf("Unable to read app log: ${it.javaClass.simpleName}: ${it.message.orEmpty()}") }
 }
 
-/** This app's own recent logcat, for diagnosing on a device without adb. */
+/** VPN status followed by this app's recent logcat, for diagnosing without adb. */
+internal fun combinedLogLines(vpn: List<String>, app: List<String>?): List<String> =
+    listOf("== VPN ==") + vpn + listOf("", "== App log ==") +
+        when {
+            app == null -> listOf("Loading…")
+            app.isEmpty() -> listOf("No log entries.")
+            else -> app
+        }
+
 @Composable
-internal fun AppLogs() {
+internal fun Logs() {
     val palette = LocalVidiPalette.current
     val clipboard = LocalClipboardManager.current
     var warningsOnly by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
-    var lines by remember { mutableStateOf<List<String>?>(null) }
-    LaunchedEffect(warningsOnly, revision) { lines = readAppLog(warningsOnly) }
+    var appLines by remember { mutableStateOf<List<String>?>(null) }
+    val (vpn, refreshVpn) = rememberVpnHealth()
+    LaunchedEffect(warningsOnly, revision) { appLines = readAppLog(warningsOnly) }
+    val lines = combinedLogLines(vpnDiagnosticLines(vpn), appLines)
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("App logs", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            TextButton(onClick = { revision++ }) { Text("Refresh") }
-            TextButton(
-                enabled = !lines.isNullOrEmpty(),
-                onClick = { lines?.let { clipboard.setText(AnnotatedString(it.joinToString("\n"))) } },
-            ) { Text("Copy") }
+            Text("Logs", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            TextButton(onClick = { revision++; refreshVpn() }) { Text("Refresh") }
+            TextButton(onClick = { clipboard.setText(AnnotatedString(lines.joinToString("\n"))) }) { Text("Copy") }
         }
         FilterChip(
             selected = warningsOnly,
             onClick = { warningsOnly = !warningsOnly },
-            label = { Text("Warnings and errors only") },
+            label = { Text("App warnings and errors only") },
         )
         Spacer(Modifier.height(8.dp))
         Surface(
@@ -89,13 +96,8 @@ internal fun AppLogs() {
                         .horizontalScroll(rememberScrollState())
                         .padding(14.dp),
                 ) {
-                    val shown = lines
                     Text(
-                        when {
-                            shown == null -> "Loading…"
-                            shown.isEmpty() -> "No log entries."
-                            else -> shown.joinToString("\n")
-                        },
+                        lines.joinToString("\n"),
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
                         color = palette.ink,
                     )
