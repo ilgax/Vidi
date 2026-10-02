@@ -414,13 +414,7 @@ class DiagnosticActivity : ComponentActivity() {
             onUpdate = ::update,
             onRefresh = ::refresh,
             onClose = { finish() },
-            diagnostics = {
-                Column {
-                    com.vidi.android.ui.screens.VpnDiagnostics()
-                    Spacer(Modifier.height(24.dp))
-                    com.vidi.android.ui.screens.AppLogs()
-                }
-            },
+            diagnostics = { com.vidi.android.ui.screens.Logs() },
         )
     }
 
