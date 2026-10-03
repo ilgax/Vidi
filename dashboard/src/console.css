@@ -459,6 +459,7 @@ a.overview-stat:hover .stat-footnote .ui-icon { transform: translateX(4px); colo
   .workspace-content { padding: 28px 24px 60px; }
   .skip-link { left: 12px; }
   .mobile-navigation-dialog .sidebar-brand { min-height: 76px; }
+  .overview-attention.is-empty { display: none; }
 }
 @media (max-width: 900px) { .student-overview-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 700px) {
