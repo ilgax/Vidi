@@ -73,6 +73,7 @@
 import { useI18n } from 'vue-i18n'
 import { activityLocation, type ActivityEvent } from '../activityNavigation'
 import { formatRelativeTime } from '../deviceDetailFormatting'
+import { isMediaCategory } from '../mediaActivity'
 defineProps<{ items: ActivityEvent[]; compact?: boolean }>()
 const { t } = useI18n()
 function eventLocation(event: ActivityEvent) {
@@ -89,7 +90,7 @@ function eventLocation(event: ActivityEvent) {
 const title = (e: ActivityEvent) =>
   e.type === 'device'
     ? t('activity.profile_switch')
-    : [e.subtitle, e.title].filter(Boolean).join(' · ')
+    : [e.type === 'media' && isMediaCategory(e.subtitle) ? t(`media_activity.categories.${e.subtitle}`) : e.subtitle, e.title].filter(Boolean).join(' · ')
 const bytes = (n: number) =>
   n < 1024
     ? `${n} B`

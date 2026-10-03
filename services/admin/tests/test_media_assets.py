@@ -36,6 +36,8 @@ def test_owned_asset_mime_and_headers(
             one(SimpleNamespace(id=student_id, created_by=teacher_id)),
         ]
     )
+    # The hash is one of the device's app icons, the only assets teachers load.
+    mock_session.scalar = AsyncMock(return_value=True)
     mock_session.get = AsyncMock(
         return_value=SimpleNamespace(body=b"normalized", mime_type=mime)
     )

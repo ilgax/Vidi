@@ -7,18 +7,20 @@
       <span v-if="expanded" class="text-xs text-slate-400">{{ $t('media_activity.loaded_count', { count: activities.length }) }}</span>
     </div>
 
-    <div class="mt-3 rounded-md border border-slate-100 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-800/40">
-      <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ $t('media_activity.total_label') }}</p>
-      <p class="mt-0.5 text-lg font-semibold text-slate-900 dark:text-white">{{ fmtPlayed(summary.total_playing_ms) }}</p>
-      <ul v-if="summary.apps.length" class="mt-1.5 space-y-0.5">
-        <li v-for="app in summary.apps" :key="app.package_name" class="flex items-center justify-between gap-3 text-xs">
-          <span class="flex min-w-0 items-center gap-1.5 text-slate-600 dark:text-slate-300">
-            <MediaActivityImage :device-id="app.icon_device_id" :app-icon-sha256="app.app_icon_sha256" small />
-            <span class="truncate">{{ app.app_name || app.package_name }}</span>
-          </span>
-          <span class="shrink-0 font-medium text-slate-800 dark:text-slate-200">{{ fmtPlayed(app.playing_ms) }}</span>
-        </li>
-      </ul>
+    <div v-if="!loading && mediaChartItems.length" class="media-chart mt-3">
+      <ScreenTimePie
+        :items="mediaChartItems"
+        :labels="mediaChartLabels"
+        :selected-id="selectedAppId"
+        :format-duration="fmtPlayed"
+        @select="selectApp"
+      />
+      <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2 text-xs dark:border-slate-700">
+        <p aria-live="polite" class="min-w-0 break-words font-medium text-slate-600 dark:text-slate-300">
+          {{ selectedChartItem ? selectedChartItem.label : $t('media_activity.all_apps') }}
+        </p>
+        <button v-if="selectedChartItem" type="button" class="text-action text-xs" @click="selectedAppId = null">{{ $t('media_activity.show_all_apps') }}</button>
+      </div>
     </div>
 
     <div v-if="loading" class="mt-3 space-y-2" role="status" :aria-label="$t('media_activity.loading')">
@@ -41,9 +43,10 @@
             <p class="truncate text-xs text-slate-500 dark:text-slate-400" :title="formatAbsolute(activity.last_ended_at)">
               {{ $t('media_activity.entry_range', { range: rangeLabel(activity), app: activity.app_name || activity.package_name }) }}
             </p>
-            <p class="truncate font-semibold text-slate-900 dark:text-slate-100" :title="activity.title ?? undefined">{{ activity.title ?? $t('media_activity.untitled') }}</p>
+            <p class="truncate font-semibold text-slate-900 dark:text-slate-100" :title="activity.title ?? undefined">{{ activity.title ?? categoryName(activity) }}</p>
             <p v-if="secondaryLine(activity)" class="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">{{ secondaryLine(activity) }}</p>
-            <RouterLink v-if="globalScope" class="text-action text-xs" :to="'/devices/' + activity.device_id">{{ deviceNames?.[activity.device_id] || $t('activity.device') }}</RouterLink>
+            <p v-if="categoryLine(activity)" class="media-category mt-0.5 truncate text-xs" :class="confident(activity) ? 'text-slate-600 dark:text-slate-300' : 'text-amber-700 dark:text-amber-400'">{{ categoryLine(activity) }}</p>
+            <RouterLink v-if="globalScope && deviceStudents?.[activity.device_id]?.name" class="text-action text-xs" :to="'/students/' + deviceStudents[activity.device_id]!.id">{{ deviceStudents[activity.device_id]!.name }}</RouterLink>
             <p class="mt-0.5 text-xs text-slate-400">{{ $t('media_activity.played', { duration: fmtPlayed(activity.playing_ms) }) }}</p>
           </div>
         </li>
@@ -72,9 +75,13 @@ import {computed, onMounted, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
 import MediaActivityImage from './MediaActivityImage.vue'
+import ScreenTimePie from './charts/ScreenTimePie.vue'
+import {buildScreenTimeChartItems} from './charts/screenTimeChartMath'
 import {formatDeviceDateTime, formatDeviceShortDate, formatDeviceTime} from '../deviceDetailFormatting'
 import {
+  MEDIA_CATEGORY_CONFIDENT,
   mediaActivityBelongsToScope,
+  mediaAppChartEntries,
   mediaActivityRequestParams,
   mediaDurationParts,
   mediaRangeNeedsDate,
@@ -88,7 +95,8 @@ import {
 const props = withDefaults(defineProps<{
   globalScope?: boolean
   groupId?: string
-  deviceNames?: Record<string, string>
+  /** Student per device; media rows name the student, never the device. */
+  deviceStudents?: Record<string, {id: string; name: string}>
   studentId?: string
   deviceId?: string
   deviceIds?: readonly string[]
@@ -110,8 +118,30 @@ const loadMoreError = ref(false)
 const expanded = ref(false)
 
 const hasScope = computed(() => Boolean(props.globalScope || props.deviceId || props.studentId))
-const visibleActivities = computed(() => expanded.value ? activities.value : activities.value.slice(0, 8))
-const shouldShowControls = computed(() => activities.value.length > 8 || nextCursor.value !== null || expanded.value)
+const selectedAppId = ref<string | null>(null)
+// Per-app time as the screen-time donut; the readout total sums the apps.
+const mediaChartItems = computed(() => buildScreenTimeChartItems(
+  mediaAppChartEntries(summary.value.apps),
+  summary.value.total_playing_ms,
+  t('media_activity.other_apps'),
+).filter(item => item.durationMs > 0))
+const mediaChartLabels = computed(() => ({
+  title: t('media_activity.chart_label'),
+  description: t('media_activity.chart_description'),
+  empty: t('media_activity.empty'),
+  total: t('media_activity.total_label'),
+}))
+const selectedChartItem = computed(() => mediaChartItems.value.find(item => item.id === selectedAppId.value) ?? null)
+const filteredActivities = computed(() => {
+  const packages = selectedChartItem.value && new Set(selectedChartItem.value.entries.map(entry => entry.package_name))
+  return packages ? activities.value.filter(activity => packages.has(activity.package_name)) : activities.value
+})
+const visibleActivities = computed(() => expanded.value ? filteredActivities.value : filteredActivities.value.slice(0, 8))
+const shouldShowControls = computed(() => filteredActivities.value.length > 8 || nextCursor.value !== null || expanded.value)
+
+function selectApp(id: string): void {
+  selectedAppId.value = selectedAppId.value === id ? null : id
+}
 
 function inScope(activity: MediaActivity): boolean {
   return (props.globalScope && !props.deviceId) || mediaActivityBelongsToScope(activity, {
@@ -183,6 +213,24 @@ function rangeLabel(activity: MediaActivity): string {
 function secondaryLine(activity: MediaActivity): string | null {
   const parts = [activity.creator, activity.subtitle].filter((part): part is string => Boolean(part))
   return parts.length > 0 ? parts.join(' · ') : null
+}
+
+function categoryName(activity: MediaActivity): string {
+  return activity.category ? t(`media_activity.categories.${activity.category}`) : t('media_activity.uncategorized')
+}
+
+/** Categories tagged by app (music, other) carry no confidence and are certain. */
+function confident(activity: MediaActivity): boolean {
+  return activity.category_confidence == null || activity.category_confidence >= MEDIA_CATEGORY_CONFIDENT
+}
+
+/** With a title (dev view) the line names the category; otherwise the title line already does. */
+function categoryLine(activity: MediaActivity): string | null {
+  if (!activity.category) return null
+  if (activity.category_confidence == null) return activity.title ? categoryName(activity) : null
+  const confidence = t('media_activity.confidence', {value: activity.category_confidence})
+  const label = confident(activity) ? confidence : t('media_activity.uncertain', {confidence})
+  return activity.title ? `${categoryName(activity)} · ${label}` : label
 }
 
 function fmtPlayed(milliseconds: number): string {

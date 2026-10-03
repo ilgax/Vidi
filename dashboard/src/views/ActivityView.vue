@@ -147,7 +147,7 @@
         :device-id="scopedDeviceId || undefined"
         :since="range.since"
         :until="range.until"
-        :device-names="deviceNames"
+        :device-students="deviceStudents"
       />
       <template v-else>
         <p v-if="section === 'network'" class="text-sm text-slate-500">
@@ -288,12 +288,13 @@ const availableDevices = computed(() =>
         availableStudents.value.some((s) => s.id === d.student_id)),
   ),
 )
-const deviceNames = computed(() =>
+const deviceStudents = computed(() =>
   Object.fromEntries(
-    devices.value.map((d) => [
-      d.id,
-      `${students.value.find((s) => s.id === d.student_id)?.name ?? ''} · ${deviceDisplayName(d)}`,
-    ]),
+    devices.value.flatMap((d) => {
+      const student = students.value.find((s) => s.id === d.student_id)
+      const name = [student?.name, student?.surname].filter(Boolean).join(' ')
+      return student && name ? [[d.id, { id: student.id, name }]] : []
+    }),
   ),
 )
 const dateString = (d: Date) =>

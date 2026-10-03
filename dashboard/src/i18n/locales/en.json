@@ -175,7 +175,6 @@
     "title": "Media",
     "total_label": "Total media time",
     "played": "{duration} played",
-    "untitled": "Media playback",
     "empty": "No observed media activity in this period.",
     "loading": "Loading media activity…",
     "error": "Couldn't load media activity.",
@@ -189,7 +188,25 @@
     "entry_range": "{range} · {app}",
     "duration_hours": "{hours}h {minutes}m",
     "duration_minutes": "{minutes}m {seconds}s",
-    "duration_seconds": "{seconds}s"
+    "duration_seconds": "{seconds}s",
+    "all_apps": "All apps",
+    "show_all_apps": "Show all apps",
+    "other_apps": "Other apps",
+    "chart_label": "Media time by app",
+    "chart_description": "Up to six leading apps; smaller apps are grouped as Other apps. Select an app to list only its media.",
+    "uncategorized": "Not categorized",
+    "confidence": "{value}% sure",
+    "uncertain": "Uncertain ({confidence})",
+    "categories": {
+      "education": "Education",
+      "gaming": "Gaming",
+      "music": "Music",
+      "entertainment": "Entertainment",
+      "social": "Social & vlogs",
+      "news": "News",
+      "sports": "Sports",
+      "other": "Other"
+    }
   },
   "btn": {
     "prev": "Previous",

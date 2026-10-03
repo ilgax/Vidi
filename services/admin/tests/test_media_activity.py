@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from fastapi import Request, status
 from sqlalchemy.dialects import postgresql
 
@@ -292,6 +293,30 @@ class TestMediaActivityEndpoint:
             "next_cursor": None,
             "summary": {"total_playing_ms": 0, "apps": []},
         }
+
+    @pytest.mark.parametrize("role", ["teacher", "dev"])
+    def test_titles_and_artwork_are_dev_only(
+        self, client, mock_session, teacher_id, role
+    ):
+        set_auth_override(client, mock_session, make_user(teacher_id, role))
+        row = activity_row(subtitle="Kyougen")
+        row.artwork_sha256 = "c" * 64
+        row.app_icon_sha256 = "d" * 64
+        row.category = "music"
+        row.category_confidence = None
+        mock_session.execute = AsyncMock(
+            side_effect=[scalar_result([row]), row_result([]), row_result([])]
+        )
+
+        item = client.get("/api/teacher/media-activities").json()["data"]["items"][0]
+
+        assert item["category"] == "music"
+        assert item["app_icon_sha256"] == "d" * 64
+        visible = role == "dev"
+        assert (item["title"] == "Usseewa") is visible
+        assert (item["creator"] == "Ado") is visible
+        assert (item["subtitle"] == "Kyougen") is visible
+        assert (item["artwork_sha256"] == "c" * 64) is visible
 
     def test_query_keeps_teacher_ownership_filter(
         self, client, mock_session, teacher_id

@@ -9,6 +9,7 @@ from sqlalchemy import (
     Index,
     Integer,
     LargeBinary,
+    SmallInteger,
     Text,
     UniqueConstraint,
     func,
@@ -18,6 +19,18 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
+
+MEDIA_CATEGORIES = (
+    "education",
+    "gaming",
+    "music",
+    "entertainment",
+    "social",
+    "news",
+    "sports",
+    "other",
+)
+MEDIA_CATEGORIES_SQL = ", ".join(f"'{category}'" for category in MEDIA_CATEGORIES)
 
 
 class MediaActivity(Base):
@@ -52,6 +65,12 @@ class MediaActivity(Base):
     artwork_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
     app_icon_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
     media_duration_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Assigned asynchronously by the media category classifier.
+    category: Mapped[str | None] = mapped_column(Text, nullable=True)
+    category_confidence: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    category_attempts: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, server_default=text("0")
+    )
     first_started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
@@ -104,6 +123,19 @@ class MediaActivity(Base):
             "first_started_at",
         ),
         Index("ix_media_activities_last_ended_at", "last_ended_at"),
+        CheckConstraint(
+            f"category IS NULL OR category IN ({MEDIA_CATEGORIES_SQL})",
+            name="ck_media_activities_category",
+        ),
+        CheckConstraint(
+            "category_confidence IS NULL OR category_confidence BETWEEN 0 AND 100",
+            name="ck_media_activities_category_confidence",
+        ),
+        Index(
+            "ix_media_activities_uncategorized",
+            "created_at",
+            postgresql_where=text("category IS NULL"),
+        ),
     )
 
 
@@ -201,5 +233,32 @@ class MediaActivityAsset(Base):
         CheckConstraint(
             "byte_size BETWEEN 1 AND 262144 AND octet_length(body) = byte_size",
             name="ck_media_assets_size",
+        ),
+    )
+
+
+class MediaCategoryCache(Base):
+    """Classifier results keyed by a hash of the input; titles are never stored."""
+
+    __tablename__ = "media_category_cache"
+
+    input_sha256: Mapped[str] = mapped_column(Text, primary_key=True)
+    category: Mapped[str] = mapped_column(Text, nullable=False)
+    confidence: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "input_sha256 ~ '^[0-9a-f]{64}$'", name="ck_media_category_cache_key"
+        ),
+        CheckConstraint(
+            f"category IN ({MEDIA_CATEGORIES_SQL})",
+            name="ck_media_category_cache_category",
+        ),
+        CheckConstraint(
+            "confidence BETWEEN 0 AND 100", name="ck_media_category_cache_confidence"
         ),
     )

@@ -63,6 +63,15 @@ class Settings(BaseSettings):
     CLOUDINARY_API_KEY: str | None = None
     CLOUDINARY_API_SECRET: str | None = None
 
+    # Media Activity categories. Music apps are tagged music and other apps
+    # other; YouTube items are classified by the model only when both are set,
+    # which sends their titles, creators and thumbnails to Google's Gemini API.
+    GEMINI_API_KEY: str = ""
+    MEDIA_CATEGORY_MODEL: str = ""
+    # Requests per minute sent to Gemini; keep under the key's free-tier limit
+    # (AI Studio > Rate limits). Requests are sent one at a time.
+    MEDIA_CATEGORY_RPM: int = Field(default=10, ge=1)
+
     # WebAuthn / Passkey settings
     # RP_ID must match the domain the dashboard is served from (no port, no protocol)
     RP_ID: str = "panel.example.com"

@@ -47,7 +47,7 @@ def store():
         "devices": "id text, student_id text, name text, model text, platform text",
         "student_groups": "id text, teacher_id text",
         "student_group_members": "group_id text, student_id text",
-        "media_activities": "id text, device_id text, last_ended_at datetime, title text, app_name text",
+        "media_activities": "id text, device_id text, last_ended_at datetime, title text, app_name text, category text",
         "android_user_switch_events": "device_id text, client_event_id text, background_at datetime, returned_at datetime",
         "dns_logs": "id integer, device_id text, queried_at datetime, domain text, blocked boolean, block_reason text, block_categories text",
         "app_block_attempts": "id text, device_id text, attempted_at datetime, app_label text, package_name text, reason text",
@@ -97,6 +97,7 @@ def store():
         last_ended_at=NOW,
         title="Physics",
         app_name="YouTube",
+        category="education",
     )
     insert(
         "app_block_attempts",
@@ -154,6 +155,22 @@ def store():
     )
     conn.close()
     engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("role", "expected"),
+    [("teacher", ("YouTube", "education")), ("dev", ("Physics", "YouTube"))],
+)
+async def test_media_titles_are_dev_only(store, role, expected):
+    page = await read_activity(
+        store[0],
+        SimpleNamespace(id=TEACHER, role=role),
+        ActivityScope(device_id=DEVICE),
+        limit=50,
+    )
+    media = [r for r in page["items"] if r["type"] == "media"]
+    assert [(r["title"], r["subtitle"]) for r in media] == [expected]
 
 
 @pytest.mark.asyncio
