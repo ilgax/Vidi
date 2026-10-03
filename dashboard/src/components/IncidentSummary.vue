@@ -1,5 +1,5 @@
 <template>
-  <section class="attention-panel">
+  <section class="attention-panel" :class="{ 'is-empty': !loading && !error && !items.length }">
     <div class="attention-heading"><div><p class="eyebrow">{{ $t('console.priority_queue') }}</p><h3>{{ $t('incidents.attention') }}</h3></div><span class="attention-icon"><UiIcon name="bell" /></span></div>
     <p v-if="loading" role="status" class="attention-empty">{{ $t('incidents.loading') }}</p>
     <p v-else-if="error" role="alert" class="attention-empty text-rose-600">{{ $t('incidents.error') }}</p>
