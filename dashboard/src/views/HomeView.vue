@@ -32,7 +32,7 @@
     <template v-else>
       <div class="overview-stats">
         <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.online') }}<UiIcon name="device" /></div><strong>{{ onlineDeviceCount?.toLocaleString() ?? '—' }}</strong><span class="stat-footnote stat-link"><span>{{ deviceCount === null ? '' : $t('home.summary.online_of', { count: deviceCount.toLocaleString() }) }}</span><UiIcon name="arrow" /></span></RouterLink>
-        <div class="overview-stat"><div class="stat-label">{{ $t('home.summary.top_site') }}<UiIcon name="globe" /></div><strong class="stat-text" :title="topSite?.domain">{{ topSite?.domain ?? '—' }}</strong><span class="stat-footnote">{{ $t(dnsWindowLabel) }}<template v-if="topSite"> · {{ $t('home.summary.visits', { count: topSite.count.toLocaleString() }, topSite.count) }}</template></span></div>
+        <div class="overview-stat overview-top-site"><div class="stat-label">{{ $t('home.summary.top_site') }}<UiIcon name="globe" /></div><strong class="stat-text" :title="topSite?.domain">{{ topSite?.domain ?? '—' }}</strong><span class="stat-footnote">{{ $t(dnsWindowLabel) }}<template v-if="topSite"> · {{ $t('home.summary.visits', { count: topSite.count.toLocaleString() }, topSite.count) }}</template></span></div>
         <div class="overview-stat"><div class="stat-label">{{ $t('console.dns_queries') }}<UiIcon name="globe" /></div><strong>{{ dnsTotal?.toLocaleString() ?? $t('app.not_available') }}</strong><span class="stat-footnote">{{ $t(dnsWindowLabel) }} · {{ dnsBlocked?.toLocaleString() ?? $t('app.not_available') }} {{ $t('home.analytics.blocked').toLocaleLowerCase() }}</span></div>
       </div>
 
