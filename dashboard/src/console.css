@@ -447,8 +447,6 @@ a.overview-stat:hover .stat-footnote .ui-icon { transform: translateX(4px); colo
   .workspace-content { padding: 36px 32px 60px; }
   .overview-primary-grid { grid-template-columns: minmax(0, 1fr); }
   .overview-attention .attention-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
-  .overview-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .overview-stats > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 @media (max-width: 1023px) {
   .desktop-sidebar { display: none; }
@@ -463,7 +461,7 @@ a.overview-stat:hover .stat-footnote .ui-icon { transform: translateX(4px); colo
   .mobile-navigation-dialog .sidebar-brand { min-height: 76px; }
   .overview-attention.is-empty { display: none; }
   .overview-top-site { display: none; }
-  .overview-stats > :last-child:nth-child(odd) { grid-column: auto; }
+  .overview-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) { .student-overview-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 700px) {
