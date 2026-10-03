@@ -195,6 +195,7 @@ a.overview-stat:hover { transform: translateY(-3px); box-shadow: var(--lift-shad
 .overview-stat > strong.stat-text { font-size: 28px; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stat-footnote { display: flex; align-items: center; justify-content: space-between; font-size: 14px; color: var(--muted); gap: 6px; }
 .stat-link { justify-content: flex-end; }
+.stat-link > span:first-child { margin-right: auto; }
 .stat-footnote .ui-icon { width: 17px; height: 17px; transition: transform .35s var(--ease); }
 a.overview-stat:hover .stat-footnote .ui-icon { transform: translateX(4px); color: var(--accent); }
 .overview-primary-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: stretch; }
