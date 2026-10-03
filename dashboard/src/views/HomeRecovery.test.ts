@@ -21,7 +21,7 @@ function studentRows(count: number) {
   return Array.from({length: count}, (_, index) => ({id: `student-${index}`, name: `Student ${index}`, surname: 'Fixture'}))
 }
 function deviceRows(count: number) {
-  return Array.from({length: count}, (_, index) => ({id: `device-${index}`, student_id: `student-${index}`}))
+  return Array.from({length: count}, (_, index) => ({id: `device-${index}`, student_id: `student-${index}`, enrollment_status: 'enrolled', management_status: index === 0 ? 'offline' : 'online'}))
 }
 function defaultGet(url: string) {
   if (url.endsWith('/incidents/counts')) return counts()
@@ -114,23 +114,23 @@ it('keeps the rendered dashboard visible during an automatic refresh and applies
   const view = home()
   await vi.advanceTimersByTimeAsync(1000)
   await flushPromises()
-  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('1')
-  expect(view.findAll('.overview-stat strong')[1]!.text()).toBe('1')
+  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('0')
+  expect(view.find('.overview-stat .stat-footnote').text()).toBe('of 1 devices')
 
   for (const callback of listeners.get('reconcile') ?? []) callback()
   await vi.advanceTimersByTimeAsync(300)
   expect(studentReads).toBe(2)
   expect(deviceReads).toBe(2)
   expect(view.find('.skeleton').exists()).toBe(false)
-  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('1')
+  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('0')
 
   studentRefresh.resolve(response(studentRows(3)))
   deviceRefresh.resolve(response(deviceRows(2)))
   await flushPromises()
   await view.vm.$nextTick()
   expect(view.find('.skeleton').exists()).toBe(false)
-  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('3')
-  expect(view.findAll('.overview-stat strong')[1]!.text()).toBe('2')
+  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('1')
+  expect(view.find('.overview-stat .stat-footnote').text()).toBe('of 2 devices')
 })
 
 it('keeps the last dashboard values visible when a background refresh fails', async () => {
@@ -156,8 +156,8 @@ it('keeps the last dashboard values visible when a background refresh fails', as
   await flushPromises()
 
   expect(view.find('.skeleton').exists()).toBe(false)
-  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('2')
-  expect(view.findAll('.overview-stat strong')[1]!.text()).toBe('2')
+  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('1')
+  expect(view.find('.overview-stat .stat-footnote').text()).toBe('of 2 devices')
   expect(view.text()).toContain(en.app.data_stale)
 })
 
@@ -178,6 +178,15 @@ it('shows one stale notice when several Home reads fail and clears it after an o
   down = false
   await vi.advanceTimersByTimeAsync(60000)
   expect(view.text()).not.toContain(en.app.data_stale)
-  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('2')
+  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('1')
   view.unmount(); expect(vi.getTimerCount()).toBe(0)
+})
+it('shows the most visited site for the selected window', async () => {
+  get.mockImplementation((url: string) => {
+    if (url.endsWith('/dns-stats')) return Promise.resolve(response({total: 9, blocked: 1, top_domains: [{domain: 'classroom.example', count: 6, blocked: 0}, {domain: 'other.example', count: 3, blocked: 1}], chart: {window: 'today', generated_at: new Date().toISOString(), activity: [], breakdown: []}}))
+    return defaultGet(url)
+  })
+  const view = home(); await vi.advanceTimersByTimeAsync(1000); await flushPromises()
+  expect(view.find('.stat-text').text()).toBe('classroom.example')
+  expect(view.findAll('.overview-stat')[1]!.text()).toContain('6 visits')
 })

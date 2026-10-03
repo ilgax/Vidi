@@ -243,6 +243,10 @@
     },
     "summary": {
       "students": "Students",
+      "online": "Online now",
+      "online_of": "of {count} devices",
+      "top_site": "Top site",
+      "visits": "{count} visit | {count} visits",
       "devices": "Devices",
       "alerts": "Unresolved Alerts"
     },
