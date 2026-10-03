@@ -37,9 +37,7 @@
         <div class="overview-stat"><div class="stat-label">{{ $t('console.dns_queries') }}<UiIcon name="globe" /></div><strong>{{ dnsTotal?.toLocaleString() ?? $t('app.not_available') }}</strong><span class="stat-footnote">{{ $t(dnsWindowLabel) }} · {{ dnsBlocked?.toLocaleString() ?? $t('app.not_available') }} {{ $t('home.analytics.blocked').toLocaleLowerCase() }}</span></div>
       </div>
 
-      <p v-if="incidentCounts.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('app.not_available') }}</p>
-      <p v-if="dnsFeedResource.error.value || dnsFeedResource.snapshot.value && dnsFeedResource.stale.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('app.data_stale') }}</p>
-      <p v-if="studentsResource.error.value || devicesResource.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('app.data_stale') }}</p>
+      <p v-if="dataStale" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('app.data_stale') }}</p>
       <p v-if="dnsIncomplete || dnsResource.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('home.analytics.incomplete') }}</p>
       <div class="overview-primary-grid">
       <section class="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900" :aria-busy="dnsRefreshing">
@@ -489,6 +487,7 @@ const dnsFeedResource = acquireRefreshResource(currentResourceKey('dns-recent-fe
     if (!Array.isArray(rows) || rows.some(row => !isDnsLog(row))) throw new Error('Invalid DNS feed')
     return rows as DnsLogEntry[]
   },
+  retryMs: 60_000,
 })
 const stopDnsFeed = watch(dnsFeedResource.snapshot, rows => {
   if (!rows) { liveDnsLogs.value = []; return }
@@ -590,6 +589,7 @@ const studentsResource = useRefreshResource(currentResourceKey('workspace-studen
     if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string')) throw new Error('Invalid student list')
     return rows as Student[]
   },
+  retryMs: 60_000,
 })
 const devicesResource = useRefreshResource(currentResourceKey('workspace-devices'), {
   async read(signal) {
@@ -598,6 +598,7 @@ const devicesResource = useRefreshResource(currentResourceKey('workspace-devices
     if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string' || typeof row.student_id !== 'string')) throw new Error('Invalid device list')
     return rows as Device[]
   },
+  retryMs: 60_000,
 })
 watch(studentsResource.snapshot, rows => {studentCount.value = rows?.length ?? null; studentMap.value = new Map((rows ?? []).map(row => [row.id, row]))})
 watch(devicesResource.snapshot, rows => {deviceCount.value = rows?.length ?? null; deviceMap.value = new Map((rows ?? []).map(row => [row.id, row]))})
@@ -615,6 +616,11 @@ if (isDev.value) {
   })
   watch(maintenance.snapshot, value => {if (value !== null) maintenanceOn.value = value})
 }
+// One notice for every Home read that is showing its last good value.
+const dataStale = computed(() => Boolean(
+  incidentCounts.error.value || dnsFeedResource.error.value || dnsFeedResource.snapshot.value && dnsFeedResource.stale.value ||
+  studentsResource.error.value || devicesResource.error.value,
+))
 function reconcileHomeReads() {studentsResource.fenceRead(); devicesResource.fenceRead()}
 wsStore.on('reconcile', reconcileHomeReads); wsStore.on('resync_required', reconcileHomeReads)
 

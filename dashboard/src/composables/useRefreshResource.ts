@@ -15,6 +15,8 @@ export interface RefreshOptions<T> {
   passiveMs?: number
   coalesceMs?: number
   recoverWhen?: () => boolean
+  /** After the fast retries are spent, keep retrying a failed read at this interval while visible. */
+  retryMs?: number
   observationMs?: (snapshot: T) => number
   observationIDs?: (snapshot: T) => string[]
 }
@@ -104,6 +106,8 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
   let retry = 0
   // Four retries, at 5/10/20/30 seconds, also cover a failed first read.
   // This budget belongs to reads; it never accepts or prolongs device work.
+  // Resources with retryMs then keep retrying slowly so an outage longer than
+  // the budget does not leave a stale warning up until the next page event.
   let recoveryDeadline = 0
   let notBefore = 0
   let retryAfterUntil = 0
@@ -114,7 +118,8 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
   let expiry: ReturnType<typeof setTimeout> | undefined
   const delays = [5000, 10000, 20000, 30000]
   function recovering() {
-    return (options.recoverWhen?.() ?? true) && error.value !== null && retry <= delays.length && now() < recoveryDeadline
+    if (!(options.recoverWhen?.() ?? true) || error.value === null) return false
+    return options.retryMs !== undefined || retry <= delays.length && now() < recoveryDeadline
   }
   function stopObservation() {
     observing.value = false
@@ -203,8 +208,9 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
       if (!disposed && generation === epoch) {
         loading.value = false; controller = null; settled.value++; expire()
         if (trailing || dirty) refresh()
-        else if (error.value !== null) {
-          if (recovering() && notBefore < recoveryDeadline) schedule(notBefore - now())
+        else if (error.value !== null && recovering()) {
+          if (notBefore < recoveryDeadline) schedule(notBefore - now())
+          else if (options.retryMs) schedule(Math.max(options.retryMs, notBefore - now()))
         }
         else if (observing.value) schedule(Math.min(5000, Math.max(1, deadline - now())))
         else if (options.passiveMs && (!options.pending || snapshot.value !== null && options.pending(snapshot.value))) schedule(options.passiveMs)

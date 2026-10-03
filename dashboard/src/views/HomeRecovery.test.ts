@@ -159,3 +159,24 @@ it('keeps the last dashboard values visible when a background refresh fails', as
   expect(view.findAll('.overview-stat strong')[1]!.text()).toBe('2')
   expect(view.text()).toContain(en.app.data_stale)
 })
+
+it('shows one stale notice when several Home reads fail and clears it after an outage longer than the retry budget', async () => {
+  let down = false
+  get.mockImplementation((url: string) => {
+    if (down && !url.endsWith('/dns-stats')) return Promise.reject(new Error('offline'))
+    if (url.endsWith('/teacher/students')) return Promise.resolve(response(studentRows(2)))
+    if (url.endsWith('/teacher/devices')) return Promise.resolve(response(deviceRows(2)))
+    return defaultGet(url)
+  })
+  const view = home(); await vi.advanceTimersByTimeAsync(1000)
+  down = true
+  for (const callback of listeners.get('resync_required') ?? []) callback()
+  await vi.advanceTimersByTimeAsync(120000)
+  expect(view.text().split(en.app.data_stale).length - 1).toBe(1)
+  expect(view.findAll('p[role="status"]').map(p => p.text())).not.toContain(en.app.not_available)
+  down = false
+  await vi.advanceTimersByTimeAsync(60000)
+  expect(view.text()).not.toContain(en.app.data_stale)
+  expect(view.findAll('.overview-stat strong')[0]!.text()).toBe('2')
+  view.unmount(); expect(vi.getTimerCount()).toBe(0)
+})

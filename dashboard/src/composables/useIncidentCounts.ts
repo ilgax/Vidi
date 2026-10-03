@@ -19,6 +19,7 @@ export function useIncidentCounts() {
         if (!value || !Number.isSafeInteger(value.teacher) || !Number.isSafeInteger(value.dev) || value.teacher < 0 || value.dev < 0) throw new Error('Invalid incident counts')
         return {teacher: value.teacher, dev: value.dev}
       },
+      retryMs: 60_000,
     })
     stopSnapshot = watch(resource.snapshot, value => { counts.value = value }, {immediate: true})
     stopError = watch(resource.error, value => { error.value = value }, {immediate: true})
