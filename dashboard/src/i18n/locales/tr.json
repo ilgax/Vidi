@@ -243,6 +243,10 @@
     },
     "summary": {
       "students": "Öğrenciler",
+      "online": "Şu an çevrimiçi",
+      "online_of": "{count} cihazdan",
+      "top_site": "En çok ziyaret edilen",
+      "visits": "{count} ziyaret | {count} ziyaret",
       "devices": "Cihazlar",
       "alerts": "Çözülmemiş Uyarılar"
     },

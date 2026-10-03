@@ -192,6 +192,7 @@ a.overview-stat:hover { transform: translateY(-3px); box-shadow: var(--lift-shad
 .stat-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 15px; font-weight: 500; color: var(--muted); }
 .stat-label .ui-icon { width: 22px; height: 22px; padding: 0; color: var(--accent); opacity: .8; }
 .overview-stat > strong { display: block; font-family: var(--font-display); font-size: 44px; font-weight: 420; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; margin: 10px 0 8px; }
+.overview-stat > strong.stat-text { font-size: 28px; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stat-footnote { display: flex; align-items: center; justify-content: space-between; font-size: 14px; color: var(--muted); gap: 6px; }
 .stat-link { justify-content: flex-end; }
 .stat-footnote .ui-icon { width: 17px; height: 17px; transition: transform .35s var(--ease); }
@@ -472,6 +473,7 @@ a.overview-stat:hover .stat-footnote .ui-icon { transform: translateX(4px); colo
   .overview-stats { gap: 10px; }
   .overview-stat { padding: 16px 18px; border-radius: 16px; }
   .overview-stat > strong { font-size: 34px; margin: 6px 0 4px; }
+  .overview-stat > strong.stat-text { font-size: 22px; line-height: 1.55; }
   .stat-footnote { font-size: 13px; }
   .overview-header-actions { width: 100%; }
   .overview-header-actions a { flex: 1; }

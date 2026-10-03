@@ -31,8 +31,8 @@
 
     <template v-else>
       <div class="overview-stats">
-        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.students') }}<UiIcon name="people" /></div><strong>{{ studentCount?.toLocaleString() ?? '—' }}</strong><span class="stat-footnote stat-link"><UiIcon name="arrow" /></span></RouterLink>
-        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.devices') }}<UiIcon name="device" /></div><strong>{{ deviceCount?.toLocaleString() ?? '—' }}</strong><span class="stat-footnote stat-link"><UiIcon name="arrow" /></span></RouterLink>
+        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.online') }}<UiIcon name="device" /></div><strong>{{ onlineDeviceCount?.toLocaleString() ?? '—' }}</strong><span class="stat-footnote stat-link"><span>{{ deviceCount === null ? '' : $t('home.summary.online_of', { count: deviceCount.toLocaleString() }) }}</span><UiIcon name="arrow" /></span></RouterLink>
+        <div class="overview-stat"><div class="stat-label">{{ $t('home.summary.top_site') }}<UiIcon name="globe" /></div><strong class="stat-text" :title="topSite?.domain">{{ topSite?.domain ?? '—' }}</strong><span class="stat-footnote">{{ $t(dnsWindowLabel) }}<template v-if="topSite"> · {{ $t('home.summary.visits', { count: topSite.count.toLocaleString() }, topSite.count) }}</template></span></div>
         <div class="overview-stat"><div class="stat-label">{{ $t('console.dns_queries') }}<UiIcon name="globe" /></div><strong>{{ dnsTotal?.toLocaleString() ?? $t('app.not_available') }}</strong><span class="stat-footnote">{{ $t(dnsWindowLabel) }} · {{ dnsBlocked?.toLocaleString() ?? $t('app.not_available') }} {{ $t('home.analytics.blocked').toLocaleLowerCase() }}</span></div>
       </div>
 
@@ -262,8 +262,8 @@ const greeting = computed(() => {
   return t(message.key, message.params)
 })
 
-const studentCount = ref<number | null>(null)
 const deviceCount = ref<number | null>(null)
+const onlineDeviceCount = ref<number | null>(null)
 const incidentCounts = useIncidentCounts()
 const alertCount = computed(() => incidentCounts.counts.value?.teacher ?? null)
 const deviceMap = ref<Map<string, Device>>(new Map())
@@ -293,6 +293,7 @@ const dnsFilters: ReadonlyArray<{value: DnsStatusFilter; labelKey: string}> = [
 const dnsTotal = computed(() => dnsSnapshot.value?.total ?? null)
 const dnsBlocked = computed(() => dnsSnapshot.value?.blocked ?? null)
 const topDomains = computed(() => (dnsSnapshot.value?.top_domains ?? []).slice(0, 4))
+const topSite = computed(() => dnsSnapshot.value?.top_domains?.[0] ?? null)
 const topDomainsTotal = computed(() => topDomains.value.reduce((sum, domain) => sum + domain.count, 0))
 const percentFormatter = computed(() => new Intl.NumberFormat(locale.value, {style: 'percent', maximumFractionDigits: 1}))
 const displayedDnsActivity = computed(() => {
@@ -599,8 +600,13 @@ const devicesResource = useRefreshResource(currentResourceKey('workspace-devices
   },
   retryMs: 60_000,
 })
-watch(studentsResource.snapshot, rows => {studentCount.value = rows?.length ?? null; studentMap.value = new Map((rows ?? []).map(row => [row.id, row]))})
-watch(devicesResource.snapshot, rows => {deviceCount.value = rows?.length ?? null; deviceMap.value = new Map((rows ?? []).map(row => [row.id, row]))})
+watch(studentsResource.snapshot, rows => {studentMap.value = new Map((rows ?? []).map(row => [row.id, row]))})
+watch(devicesResource.snapshot, rows => {
+  const enrolled = rows?.filter(row => row.enrollment_status !== 'removed') ?? null
+  deviceCount.value = enrolled?.length ?? null
+  onlineDeviceCount.value = enrolled?.filter(row => row.management_status === 'online').length ?? null
+  deviceMap.value = new Map((rows ?? []).map(row => [row.id, row]))
+})
 // Resource loading covers both the first read and every later refresh. The
 // page skeleton represents the absence of an initial result, so a resource
 // with a snapshot or an initial error must keep the dashboard mounted while
