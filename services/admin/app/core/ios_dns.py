@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core import runtime_settings
 from app.models.system_setting import SystemSetting
 from app.schemas.ios_dns import IOSDNSConfig, IOSDNSSnapshot
 
@@ -48,7 +49,7 @@ async def current_ios_dns(session: AsyncSession) -> IOSDNSConfig:
             value.update(auth_mode="mtls_legacy", url_string_probe=None)
         config = IOSDNSConfig.model_validate(value)
         # Explicit rollout gate: old settings remain effective until infrastructure is ready.
-        if settings.IOS_DNS_V2_ENABLED and "auth_mode" not in setting.value:
+        if runtime_settings.get("IOS_DNS_V2_ENABLED") and "auth_mode" not in setting.value:
             return IOSDNSConfig()
         return config
     except (ValidationError, TypeError, ValueError) as exc:

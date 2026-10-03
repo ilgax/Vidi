@@ -65,7 +65,10 @@ services:
       # Enrollment derivation key is only available to Core.
       DNS_CREDENTIAL_KEY: ""
       MDM_SERVER_URL: ${MDM_SERVER_URL:-https://${MDM_DOMAIN:-mdm.example.com}}
-      DNS_PUBLIC_URL: ${DNS_PUBLIC_URL:-}
+      # Derived from the deployment hostnames; an explicit .env value still wins.
+      DNS_PUBLIC_URL: ${DNS_PUBLIC_URL:-${DNS_PUBLIC_HOST:+https://${DNS_PUBLIC_HOST}}}
+      RP_ID: ${RP_ID:-${PANEL_DOMAIN:-panel.example.com}}
+      RP_ORIGIN: ${RP_ORIGIN:-https://${PANEL_DOMAIN:-panel.example.com}}
       IOS_DNS_V2_ENABLED: ${IOS_DNS_V2_ENABLED:-false}
     volumes:
       - ./fcm_credentials.json:/app/secrets/fcm_credentials.json:ro

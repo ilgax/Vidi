@@ -481,7 +481,7 @@ def test_compliance_deployment_contract_keeps_preflight_worker_free():
         "db.Init()"
     )
     assert main.index("api.ValidateIOSComplianceConfiguration()") < main.index(
-        "sentry.Init("
+        "initSentry(sentryEnvironment, sentryRate)"
     )
     assert "api.StartIOSComplianceWorker(bgCtx)" in main
     assert 'io.vidi.compliance-deployment-contract="observation-v1"' in dockerfile

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import case, func, literal, null, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
+from app.core import runtime_settings
 from app.core.limiter import limiter
 from app.core.permissions import require_teacher
 from app.database import get_session
@@ -363,7 +363,7 @@ async def get_dns_stats(
     await _assert_filters_owned(session, teacher, device_id, student_id)
 
     chart_range = (
-        _build_chart_range(window, settings.SCHOOL_TIMEZONE)
+        _build_chart_range(window, runtime_settings.get("SCHOOL_TIMEZONE"))
         if window is not None
         else None
     )

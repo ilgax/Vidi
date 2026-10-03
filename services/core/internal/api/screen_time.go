@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 	_ "time/tzdata" // Embed IANA zones in the minimal Core runtime image.
@@ -752,7 +751,7 @@ func screenTimeResultPayload(request screenTimeRequestState, captured any) map[s
 }
 
 func schoolLocation() *time.Location {
-	timezone := strings.TrimSpace(os.Getenv("SCHOOL_TIMEZONE"))
+	timezone := schoolTimezoneName()
 	if timezone == "" {
 		timezone = "Europe/Istanbul"
 	}

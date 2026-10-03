@@ -32,6 +32,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core import runtime_settings
 from app.core.limiter import limiter
 from app.core.permissions import get_current_user
 from app.core.security import (
@@ -254,8 +255,8 @@ def _android_cert_fingerprints() -> list[str]:
     """Return configured signing fingerprints as normalized uppercase hex."""
     fingerprints: list[str] = []
     for raw in (
-        settings.ANDROID_RELEASE_CERT_SHA256,
-        settings.ANDROID_PLAY_APP_SIGNING_CERT_SHA256,
+        runtime_settings.get("ANDROID_RELEASE_CERT_SHA256"),
+        runtime_settings.get("ANDROID_PLAY_APP_SIGNING_CERT_SHA256"),
     ):
         compact = raw.replace(":", "").replace(" ", "").strip().upper()
         if not compact:
@@ -306,7 +307,7 @@ async def android_asset_links() -> list[dict[str, Any]]:
             ],
             "target": {
                 "namespace": "android_app",
-                "package_name": settings.ANDROID_PACKAGE_NAME,
+                "package_name": runtime_settings.get("ANDROID_PACKAGE_NAME"),
                 "sha256_cert_fingerprints": [
                     ":".join(fp[index : index + 2] for index in range(0, 64, 2))
                     for fp in fingerprints
@@ -436,7 +437,7 @@ async def register_begin(
 
     options = generate_registration_options(
         rp_id=rp_id,
-        rp_name=settings.RP_NAME,
+        rp_name=runtime_settings.get("RP_NAME"),
         user_id=str(user.id).encode(),
         user_name=user.name or str(user.id),
         user_display_name=user.name or str(user.id),

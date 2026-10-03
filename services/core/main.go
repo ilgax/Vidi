@@ -32,6 +32,29 @@ func envFloat(key string, def float64) float64 {
 	return def
 }
 
+// initSentry starts error reporting when SENTRY_DSN is set; calling it again
+// replaces the client with the new options.
+func initSentry(environment string, tracesSampleRate float64) bool {
+	dsn := os.Getenv("SENTRY_DSN")
+	if dsn == "" {
+		return false
+	}
+	if err := sentry.Init(sentry.ClientOptions{
+		Dsn:              dsn,
+		Environment:      environment,
+		SendDefaultPII:   false,
+		AttachStacktrace: true,
+		EnableTracing:    true,
+		TracesSampleRate: tracesSampleRate,
+		EnableLogs:       true,
+	}); err != nil {
+		slog.Error("sentry.Init failed", "err", err)
+		return false
+	}
+	slog.Info("Sentry initialized", "environment", environment)
+	return true
+}
+
 func envBool(key string, def bool) bool {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {
@@ -84,21 +107,9 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", "core")
 	slog.SetDefault(logger)
 
-	if dsn := os.Getenv("SENTRY_DSN"); dsn != "" {
-		if err := sentry.Init(sentry.ClientOptions{
-			Dsn:              dsn,
-			Environment:      os.Getenv("SENTRY_ENVIRONMENT"),
-			SendDefaultPII:   false,
-			AttachStacktrace: true,
-			EnableTracing:    true,
-			TracesSampleRate: envFloat("SENTRY_TRACES_SAMPLE_RATE", 0.1),
-			EnableLogs:       true,
-		}); err != nil {
-			slog.Error("sentry.Init failed", "err", err)
-		} else {
-			defer sentry.Flush(2 * time.Second)
-			slog.Info("Sentry initialized")
-		}
+	sentryEnvironment, sentryRate := os.Getenv("SENTRY_ENVIRONMENT"), envFloat("SENTRY_TRACES_SAMPLE_RATE", 0.1)
+	if initSentry(sentryEnvironment, sentryRate) {
+		defer sentry.Flush(2 * time.Second)
 	}
 
 	if err := api.InitializeIntegrityDecoder(envBool("PLAY_INTEGRITY_REQUIRED", false)); err != nil {
@@ -132,6 +143,11 @@ func main() {
 	}
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())
+
+	api.StartRuntimeSettingsRefresh(bgCtx)
+	if environment, rate := api.SentrySettings(sentryEnvironment, sentryRate); environment != sentryEnvironment || rate != sentryRate {
+		initSentry(environment, rate)
+	}
 
 	if err := api.ActivateIncidents(bgCtx); err != nil {
 		slog.Error("incident cutover failed", "err", err)

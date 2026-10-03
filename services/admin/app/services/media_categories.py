@@ -14,6 +14,7 @@ import base64
 import hashlib
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -182,8 +183,11 @@ class Pacer:
     """Spaces model requests to stay within a requests-per-minute quota."""
 
     def __init__(self, requests_per_minute: int) -> None:
-        self.interval = 60.0 / max(1, requests_per_minute)
+        self.set_rate(requests_per_minute)
         self._next = 0.0
+
+    def set_rate(self, requests_per_minute: int) -> None:
+        self.interval = 60.0 / max(1, requests_per_minute)
 
     async def wait(self) -> None:
         loop = asyncio.get_running_loop()
@@ -375,20 +379,28 @@ async def run_once(
 async def run_forever(
     session_factory: async_sessionmaker[AsyncSession],
     api_key: str,
-    model: str,
-    requests_per_minute: int,
+    current: Callable[[], tuple[str, int]],
 ) -> None:
-    client = httpx.AsyncClient(timeout=60.0) if api_key and model else None
-    pacer = Pacer(requests_per_minute)
-    logger.info(
-        "Media categories started (%s)",
-        f"model={model}" if client else "AI off: set GEMINI_API_KEY and MEDIA_CATEGORY_MODEL",
-    )
+    """Run passes forever; current() gives the model and requests per minute.
+
+    Both are read before every pass, so a dashboard change applies to the
+    next pass without a restart.
+    """
+    client = httpx.AsyncClient(timeout=60.0) if api_key else None
+    pacer = Pacer(current()[1])
+    announced: str | None = None
     try:
         while True:
+            model, requests_per_minute = current()
+            pacer.set_rate(requests_per_minute)
+            active = client if model else None
+            state = f"model={model}" if active else "AI off: set GEMINI_API_KEY and a media category model"
+            if state != announced:
+                logger.info("Media categories running (%s)", state)
+                announced = state
             try:
                 categorized = await run_once(
-                    session_factory, client, api_key, model, pacer
+                    session_factory, active, api_key, model, pacer
                 )
             except RateLimited:
                 logger.warning("Gemini quota reached; pausing media categories")

@@ -54,13 +54,13 @@ func loadRecentDNSActivity(ctx context.Context, deviceID uuid.UUID) (dnsActivity
 		), dns_monitoring_resumed_at,
 			COALESCE(protection_health->>'dns_protection', '') = 'degraded'
 		FROM devices WHERE id = $1`,
-		deviceID, dnsSilenceDuration,
+		deviceID, dnsSilenceDuration(),
 	).Scan(&activity.lastActivity, &activity.fresh, &activity.resumedAt, &activity.degraded)
 	if err == nil && !activity.fresh && activity.resumedAt != nil {
 		// Recovery grace has the same window as DNS silence: DNS logging is
 		// asynchronous, so the persisted transition must not be followed by
 		// an immediate silent alert before the real queries land.
-		activity.fresh = time.Since(*activity.resumedAt) < dnsSilenceDuration
+		activity.fresh = time.Since(*activity.resumedAt) < dnsSilenceDuration()
 	}
 	return activity, err
 }
@@ -81,7 +81,7 @@ func dnsStateForActivity(activity dnsActivityInfo, graceInfo dnsGraceInfo, now t
 // warm-up window is the DNS-silence threshold — a brand-new enrollment is
 // given the same 2h window before DNS silence is asserted.
 func dnsWarmupActive(info dnsGraceInfo, now time.Time) bool {
-	grace := dnsSilenceDuration
+	grace := dnsSilenceDuration()
 	if info.platform == "ios" {
 		if info.managementReadyAt == nil {
 			return true

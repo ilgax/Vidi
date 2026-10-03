@@ -99,3 +99,19 @@ func (l *tokenBucketLimiter) size() int {
 	defer l.mu.Unlock()
 	return len(l.buckets)
 }
+
+// setLimits changes the refill rate and burst for every key. Existing buckets
+// keep their tokens, capped at the new burst.
+func (l *tokenBucketLimiter) setLimits(rate, burst float64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.rate == rate && l.burst == burst {
+		return
+	}
+	l.rate, l.burst = rate, burst
+	for _, b := range l.buckets {
+		if b.tokens > burst {
+			b.tokens = burst
+		}
+	}
+}

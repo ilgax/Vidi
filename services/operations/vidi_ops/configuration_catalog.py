@@ -177,6 +177,7 @@ add(
     "dns",
 )
 add("MAX_WS_CONNS_PER_TEACHER", "integer", "network", "core")
+add("DNS_SILENCE_MINUTES DEVICE_OFFLINE_HOURS", "integer", "network", "core")
 add("CATEGORY_INDEX_PATH", "path", "network", "dns", "image")
 
 add("EXPECTED_COUNTRY", "country", "school", "admin")
@@ -350,6 +351,9 @@ add(
     "admin",
     "provider_replace",
 )
+add("GEMINI_API_KEY", "secret", "media", "admin", "provider_replace")
+add("MEDIA_CATEGORY_MODEL", "identifier", "media", "admin")
+add("MEDIA_CATEGORY_RPM", "integer", "media", "admin")
 
 
 DEFAULTS = {

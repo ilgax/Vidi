@@ -7,6 +7,7 @@ import bcrypt
 from jose import JWTError, jwt
 
 from app.config import settings
+from app.core import runtime_settings
 
 logger = logging.getLogger(__name__)
 _BCRYPT_SHA256_PREFIX = "bcrypt-sha256$"
@@ -41,7 +42,7 @@ def create_access_token(
     auth_version: int = 0,
 ) -> str:
     if expires_delta is None:
-        configured_lifetime = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+        configured_lifetime = timedelta(minutes=runtime_settings.get("ACCESS_TOKEN_EXPIRE_MINUTES"))
         expires_delta = max(configured_lifetime, _MIN_SESSION_LIFETIME)
     expire = datetime.now(UTC) + expires_delta
     payload = {"sub": subject, "exp": expire, "ver": auth_version}
