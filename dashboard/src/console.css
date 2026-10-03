@@ -186,7 +186,7 @@ body:has(dialog[open]) { overflow: hidden; }
 .maintenance-strip { display: flex; justify-content: flex-end; align-items: center; gap: 7px; color: var(--muted); }
 .maintenance-strip > .ui-icon { width: 15px; height: 15px; }
 .maintenance-strip > div { font-size: 13px; }
-.overview-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.overview-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .overview-stat { position: relative; min-width: 0; padding: 22px 24px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--card-shadow); transition: transform .35s var(--ease), box-shadow .35s var(--ease), border-color .35s; }
 a.overview-stat:hover { transform: translateY(-3px); box-shadow: var(--lift-shadow); border-color: var(--line-strong); }
 .stat-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 15px; font-weight: 500; color: var(--muted); }
@@ -434,7 +434,6 @@ a.overview-stat:hover .stat-footnote .ui-icon { transform: translateX(4px); colo
 .overview-stats > * { animation: vidi-rise .6s var(--ease) both; }
 .overview-stats > :nth-child(2) { animation-delay: .06s; }
 .overview-stats > :nth-child(3) { animation-delay: .12s; }
-.overview-stats > :nth-child(4) { animation-delay: .18s; }
 .page-enter-active { transition: opacity .35s var(--ease), transform .35s var(--ease); }
 .page-leave-active { transition: opacity .15s ease; }
 .page-enter-from { opacity: 0; transform: translateY(6px); }
@@ -447,6 +446,7 @@ a.overview-stat:hover .stat-footnote .ui-icon { transform: translateX(4px); colo
   .overview-primary-grid { grid-template-columns: minmax(0, 1fr); }
   .overview-attention .attention-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
   .overview-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-stats > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 @media (max-width: 1023px) {
   .desktop-sidebar { display: none; }

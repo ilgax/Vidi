@@ -43,17 +43,18 @@ function home() {
 it('shows unavailable counts after an initial error and recovers without an external event', async () => {
   counts.mockRejectedValueOnce(new Error('offline'))
   const view = home(); await vi.advanceTimersByTimeAsync(1000)
-  expect(view.text()).toContain(en.app.not_available)
+  expect(view.text()).toContain(en.app.data_stale)
+  expect(view.find('.overview-status').exists()).toBe(false)
   await vi.advanceTimersByTimeAsync(5000)
   expect(counts).toHaveBeenCalledTimes(2)
-  expect(view.findAll('.overview-stat strong')[2]!.text()).toBe('7')
+  expect(view.find('.overview-status').text()).toContain('7 things need your attention')
   expect(post).not.toHaveBeenCalled()
 })
 it('bounds failed initial count reads and retains a visible error', async () => {
   counts.mockRejectedValue(new Error('offline'))
   const view = home(); await vi.advanceTimersByTimeAsync(120000)
   expect(counts).toHaveBeenCalledTimes(5)
-  expect(view.text()).toContain(en.app.not_available)
+  expect(view.text()).toContain(en.app.data_stale)
   view.unmount(); expect(vi.getTimerCount()).toBe(0)
 })
 it('defers hidden startup and repairs the history independently of successful statistics', async () => {
