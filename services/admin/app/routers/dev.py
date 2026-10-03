@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import runtime_settings
 from app.core.audit import audit
 from app.core.ios_dns import IOS_DNS_KEY, configuration_response, current_ios_dns
 from app.core.limiter import limiter
@@ -71,15 +72,102 @@ async def save_ios_dns_configuration(
     return DataResponse(data=response)
 
 
+def _server_settings_response() -> dict:
+    return {
+        "refresh_seconds": int(runtime_settings.REFRESH_INTERVAL),
+        "settings": [
+            {
+                "key": key,
+                "group": spec.group,
+                "kind": spec.kind,
+                "services": list(spec.services),
+                "live": spec.live,
+                "value": runtime_settings.get(key),
+                "source": runtime_settings.source(key),
+                "env_value": runtime_settings.env_value(key),
+                "default": spec.default,
+            }
+            for key, spec in runtime_settings.SPECS.items()
+        ],
+    }
+
+
+class ServerSettingsUpdate(BaseModel):
+    # A null value removes the dashboard value, so .env or the default applies.
+    changes: dict[str, object | None] = Field(min_length=1, max_length=50)
+
+
+@router.get("/server-settings", response_model=DataResponse[dict])
+async def get_server_settings(
+    dev: Annotated[User, Depends(require_dev)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    runtime_settings.replace_cache(await runtime_settings.load(session))
+    return DataResponse(data=_server_settings_response())
+
+
+@router.put("/server-settings", response_model=DataResponse[dict])
+async def save_server_settings(
+    body: ServerSettingsUpdate,
+    dev: Annotated[User, Depends(require_dev)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    from sqlalchemy.dialects.postgresql import insert
+
+    unknown = sorted(set(body.changes) - runtime_settings.SPECS.keys())
+    if unknown:
+        raise HTTPException(422, f"Unknown setting: {unknown[0]}")
+    errors = {}
+    parsed: dict[str, object | None] = {}
+    for key, value in body.changes.items():
+        if value is None:
+            parsed[key] = None
+            continue
+        try:
+            parsed[key] = runtime_settings.parse(key, value)
+        except (TypeError, ValueError) as exc:
+            errors[key] = str(exc)
+    if errors:
+        raise HTTPException(422, {"errors": errors})
+
+    # Lock the row so concurrent saves of different keys do not drop each other.
+    row = await session.scalar(
+        select(SystemSetting)
+        .where(SystemSetting.key == runtime_settings.RUNTIME_SETTINGS_KEY)
+        .with_for_update()
+    )
+    current = runtime_settings.clean(row.value if row else {})
+    before = dict(current)
+    for key, value in parsed.items():
+        if value is None:
+            current.pop(key, None)
+        else:
+            current[key] = value
+    statement = insert(SystemSetting).values(
+        key=runtime_settings.RUNTIME_SETTINGS_KEY, value=current
+    )
+    await session.execute(statement.on_conflict_do_update(
+        index_elements=[SystemSetting.key], set_={"value": current, "updated_at": func.now()},
+    ))
+    await session.commit()
+    runtime_settings.replace_cache(current)
+    changed = {
+        key: {"from": before.get(key), "to": current.get(key)}
+        for key in parsed
+        if before.get(key) != current.get(key)
+    }
+    await audit(session, actor=dev, action="server_settings.updated", target_type="system_setting",
+                target_id=runtime_settings.RUNTIME_SETTINGS_KEY, details={"changes": changed})
+    return DataResponse(data=_server_settings_response())
+
+
 @router.get("/operations", response_model=DataResponse[dict])
 async def operations_configuration(
     dev: Annotated[User, Depends(require_dev)],
 ) -> DataResponse[dict]:
     from urllib.parse import urlsplit
 
-    from app.config import settings
-
-    origin = settings.OPS_PUBLIC_ORIGIN.rstrip("/")
+    origin = str(runtime_settings.get("OPS_PUBLIC_ORIGIN")).rstrip("/")
     parsed = urlsplit(origin)
     if origin and (
         parsed.scheme != "https"

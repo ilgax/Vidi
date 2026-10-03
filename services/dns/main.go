@@ -460,7 +460,7 @@ func forwardUpstream(msg *dns.Msg) (*dns.Msg, error) {
 		return nil, err
 	}
 
-	req, err := http.NewRequest(http.MethodPost, upstream, bytes.NewReader(msg.Data))
+	req, err := http.NewRequest(http.MethodPost, currentUpstream(), bytes.NewReader(msg.Data))
 	if err != nil {
 		return nil, err
 	}
@@ -1405,6 +1405,29 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
+// initSentry starts error reporting when SENTRY_DSN is set; calling it again
+// replaces the client with the new options.
+func initSentry(environment string, tracesSampleRate float64) bool {
+	dsn := os.Getenv("SENTRY_DSN")
+	if dsn == "" {
+		return false
+	}
+	if err := sentry.Init(sentry.ClientOptions{
+		Dsn:              dsn,
+		Environment:      environment,
+		SendDefaultPII:   false,
+		AttachStacktrace: true,
+		EnableTracing:    true,
+		TracesSampleRate: tracesSampleRate,
+		EnableLogs:       true,
+	}); err != nil {
+		slog.Error("sentry.Init failed", "err", err)
+		return false
+	}
+	slog.Info("Sentry initialized", "environment", environment)
+	return true
+}
+
 func main() {
 	if len(os.Args) > 1 {
 		if len(os.Args) != 2 || os.Args[1] != "--configuration-preflight" {
@@ -1432,24 +1455,10 @@ func main() {
 
 	slog.Info("Vidi DNS proxy starting", "addr", listenAddr)
 
-	var sentryFlushed bool
-
-	if dsn := os.Getenv("SENTRY_DSN"); dsn != "" {
-		if err := sentry.Init(sentry.ClientOptions{
-			Dsn:              dsn,
-			Environment:      os.Getenv("SENTRY_ENVIRONMENT"),
-			SendDefaultPII:   false,
-			AttachStacktrace: true,
-			EnableTracing:    true,
-			TracesSampleRate: envFloat("SENTRY_TRACES_SAMPLE_RATE", 0.1),
-			EnableLogs:       true,
-		}); err != nil {
-			slog.Error("sentry.Init failed", "err", err)
-		} else {
-			defer sentry.Flush(2 * time.Second)
-			sentryFlushed = true
-			slog.Info("Sentry initialized")
-		}
+	sentryEnvironment, sentryRate := os.Getenv("SENTRY_ENVIRONMENT"), envFloat("SENTRY_TRACES_SAMPLE_RATE", 0.1)
+	sentryFlushed := initSentry(sentryEnvironment, sentryRate)
+	if sentryFlushed {
+		defer sentry.Flush(2 * time.Second)
 	}
 
 	var err error
@@ -1468,6 +1477,13 @@ func main() {
 		slog.Error("failed to initialize DNS policy", "err", err)
 		os.Exit(1)
 	}
+
+	settingsCtx, cancelSettings := context.WithCancel(context.Background())
+	defer cancelSettings()
+	if environment, rate := sentrySettings(settingsCtx, sentryEnvironment, sentryRate); sentryFlushed && (environment != sentryEnvironment || rate != sentryRate) {
+		initSentry(environment, rate)
+	}
+	startRuntimeSettingsRefresh(settingsCtx)
 
 	startLogWorker()
 	startDnsLogStream()

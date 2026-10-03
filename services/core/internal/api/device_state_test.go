@@ -185,11 +185,11 @@ func TestManagementAndDNSStatesCoexistIndependently(t *testing.T) {
 func TestGracePeriodCannotControlThresholds(t *testing.T) {
 	// The derived statuses must never consult grace_period_mins. Assert the
 	// exact thresholds used by the derivation are the dedicated constants.
-	if dnsSilenceDuration != dnsSilenceThresholdDefault {
-		t.Fatalf("DNS silence duration = %v, want default %v", dnsSilenceDuration, dnsSilenceThresholdDefault)
+	if dnsSilenceDuration() != dnsSilenceThresholdDefault {
+		t.Fatalf("DNS silence duration = %v, want default %v", dnsSilenceDuration(), dnsSilenceThresholdDefault)
 	}
-	if deviceOfflineDuration != deviceOfflineThresholdDefault {
-		t.Fatalf("device offline duration = %v, want default %v", deviceOfflineDuration, deviceOfflineThresholdDefault)
+	if deviceOfflineDuration() != deviceOfflineThresholdDefault {
+		t.Fatalf("device offline duration = %v, want default %v", deviceOfflineDuration(), deviceOfflineThresholdDefault)
 	}
 }
 

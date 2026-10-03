@@ -64,7 +64,7 @@ func ManagementOffline(now time.Time, lastManagement *time.Time, enrolledAt time
 	if reference.IsZero() {
 		return false
 	}
-	return now.Sub(reference) >= deviceOfflineDuration
+	return now.Sub(reference) >= deviceOfflineDuration()
 }
 
 // dnsStatus derives the teacher-facing DNS dimension.
@@ -87,14 +87,14 @@ func dnsStatus(now time.Time, lastDNS *time.Time, protection *ProtectionHealth, 
 	if lastDNS == nil {
 		return dnsStatusUnknown
 	}
-	if now.Sub(*lastDNS) < dnsSilenceDuration {
+	if now.Sub(*lastDNS) < dnsSilenceDuration() {
 		return dnsStatusActive
 	}
 	// No recent Vidi DNS activity: silence applies, but only after the
 	// deterministic recovery grace has expired. The grace is set on the
 	// degraded -> monitored transition, so a recovery heartbeat that lands
 	// before async DNS logs persist never triggers a false silent alert.
-	if resumedAt != nil && now.Before(resumedAt.Add(dnsSilenceDuration)) {
+	if resumedAt != nil && now.Before(resumedAt.Add(dnsSilenceDuration())) {
 		return dnsStatusActive
 	}
 	return dnsStatusSilent

@@ -22,6 +22,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import settings
+from app.core import runtime_settings
 from app.core.device_privacy import DevicePrivacyMiddleware
 from app.core.limiter import limiter
 from app.core.security import hash_password
@@ -50,28 +51,47 @@ from app.schemas import DataResponse
 
 logger = logging.getLogger(__name__)
 
-sentry_sdk.init(
-    dsn=os.environ.get("SENTRY_DSN"),
-    environment=os.environ.get("SENTRY_ENVIRONMENT", "development"),
-    send_default_pii=False,
-    traces_sample_rate=float(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "0.1")),
-    enable_logs=True,
-    integrations=[
-        LoggingIntegration(
-            sentry_logs_level=logging.INFO,
-            level=logging.INFO,
-            event_level=logging.ERROR,
-        ),
-    ],
+def _init_sentry(environment: str, traces_sample_rate: float) -> None:
+    sentry_sdk.init(
+        dsn=os.environ.get("SENTRY_DSN"),
+        environment=environment,
+        send_default_pii=False,
+        traces_sample_rate=traces_sample_rate,
+        enable_logs=True,
+        integrations=[
+            LoggingIntegration(
+                sentry_logs_level=logging.INFO,
+                level=logging.INFO,
+                event_level=logging.ERROR,
+            ),
+        ],
+    )
+
+
+_sentry_options = (
+    os.environ.get("SENTRY_ENVIRONMENT", "development"),
+    float(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "0.1")),
 )
+_init_sentry(*_sentry_options)
 
 if os.environ.get("SENTRY_DSN"):
-    logger.info(
-        "Sentry enabled: environment=%s",
-        os.environ.get("SENTRY_ENVIRONMENT", "development"),
-    )
+    logger.info("Sentry enabled: environment=%s", _sentry_options[0])
 else:
     logger.info("Sentry disabled: SENTRY_DSN not set")
+
+
+def _apply_saved_sentry_settings() -> None:
+    """Sentry starts before the database is reachable; apply saved values now."""
+    options = (
+        runtime_settings.get("SENTRY_ENVIRONMENT")
+        if runtime_settings.source("SENTRY_ENVIRONMENT") != "default"
+        else _sentry_options[0],
+        runtime_settings.get("SENTRY_TRACES_SAMPLE_RATE"),
+    )
+    if os.environ.get("SENTRY_DSN") and options != _sentry_options:
+        _init_sentry(*options)
+        logger.info("Sentry settings applied: environment=%s", options[0])
+
 
 access_logger = logging.getLogger("vidi.access")
 
@@ -203,20 +223,32 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     setup_logging()
     logger.info("Backend starting up")
     await _seed_dev_account()
+    try:
+        await runtime_settings.refresh(async_session_factory)
+    except Exception:  # noqa: BLE001 -- .env values still apply without the DB row.
+        logger.warning("Saved server settings unavailable; using .env values")
+    _apply_saved_sentry_settings()
     from app.services.media_categories import run_forever
 
-    media_categories = asyncio.create_task(
-        run_forever(
-            async_session_factory,
-            settings.GEMINI_API_KEY,
-            settings.MEDIA_CATEGORY_MODEL,
-            settings.MEDIA_CATEGORY_RPM,
-        )
-    )
+    tasks = [
+        asyncio.create_task(runtime_settings.refresh_forever(async_session_factory)),
+        asyncio.create_task(
+            run_forever(
+                async_session_factory,
+                settings.GEMINI_API_KEY,
+                lambda: (
+                    runtime_settings.get("MEDIA_CATEGORY_MODEL"),
+                    runtime_settings.get("MEDIA_CATEGORY_RPM"),
+                ),
+            )
+        ),
+    ]
     yield
-    media_categories.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await media_categories
+    for task in tasks:
+        task.cancel()
+    for task in tasks:
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
     await engine.dispose()
     logger.info("Backend shutting down")
 

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
+from app.core import runtime_settings
 from app.core.limiter import limiter
 from app.core.permissions import require_teacher
 from app.database import get_session
@@ -55,7 +55,7 @@ async def create_schedule(
         days_of_week=body.days_of_week,
         start_time=body.start_time,
         end_time=body.end_time,
-        timezone=body.timezone or settings.SCHOOL_TIMEZONE,
+        timezone=body.timezone or runtime_settings.get("SCHOOL_TIMEZONE"),
     )
     session.add(schedule)
     await session.commit()

@@ -260,12 +260,14 @@ def test_dns_v2_source_limits_have_nat_friendly_deployment_defaults():
         "DNS_V2_PREDB_RATE_LIMIT_BURST": "2000",
     }
     assert validate_changes(expected) == expected
-    env = (ROOT / "docs/.env.example").read_text()
+    # The .env value is only a fallback; the dashboard server setting shares
+    # the same default.
+    dashboard = (ROOT / "services/admin/app/core/runtime_settings.py").read_text()
     source = (ROOT / "services/dns/url_credential.go").read_text()
     for key, value in expected.items():
         assert CATALOG[key].defaults == {"dns": value}
         assert CATALOG[key].owners == ("dns",)
-        assert f"{key}={value}" in env
+        assert re.search(rf'"{key}": Spec\([^)]*\), {value}\.0, \("dns",\)', dashboard)
         assert f'envFloat("{key}", {value})' in source
     for key in expected:
         with pytest.raises(ValueError):

@@ -19,8 +19,6 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-var maxWSConnsPerTeacher = envInt("MAX_WS_CONNS_PER_TEACHER", 5)
-
 var upgrader = websocket.Upgrader{
 	CheckOrigin:     checkWSOrigin,
 	ReadBufferSize:  1024,
@@ -92,7 +90,7 @@ var GlobalHub = NewHub()
 func (h *Hub) TryRegister(c *Client) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if len(h.clients[c.TeacherID]) >= maxWSConnsPerTeacher {
+	if len(h.clients[c.TeacherID]) >= maxWSConnsPerTeacher() {
 		return false
 	}
 	h.clients[c.TeacherID] = append(h.clients[c.TeacherID], c)

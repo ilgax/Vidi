@@ -446,7 +446,7 @@ func TestHubRegisterConnectionLimit(t *testing.T) {
 	hub := NewHub()
 
 	// Connect up to the limit
-	for i := 0; i < maxWSConnsPerTeacher; i++ {
+	for i := 0; i < maxWSConnsPerTeacher(); i++ {
 		conn, err := dialTestWS(wsURL)
 		if err != nil {
 			t.Fatal("dial:", err)

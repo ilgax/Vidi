@@ -3,6 +3,7 @@
     <h1 class="page-title">{{ copy.title }}</h1>
     <OperationsNav />
     <p class="page-description">{{ copy.description }}</p>
+    <ServerSettings />
     <IOSDNSDefaults />
     <p v-if="loading" role="status">{{ copy.loading }}</p>
     <p v-else-if="error" class="text-rose-600" role="alert">{{ error }}</p>
@@ -22,6 +23,7 @@ import {useI18n} from 'vue-i18n'
 import api from '../api'
 import IOSDNSDefaults from '../components/IOSDNSDefaults.vue'
 import OperationsNav from '../components/OperationsNav.vue'
+import ServerSettings from '../components/ServerSettings.vue'
 const {locale} = useI18n()
 const origin = ref(''), error = ref(''), loading = ref(true)
 const copy = computed(() => locale.value === 'tr' ? {

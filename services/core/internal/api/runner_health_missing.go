@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -40,7 +39,7 @@ func ReconcileRunnerMaintenanceMissing(ctx context.Context) error {
 	if !incidentsActive.Load() {
 		return nil
 	}
-	hosts, err := expectedRunnerHosts(os.Getenv("RUNNER_HEALTH_EXPECTED_HOSTS"))
+	hosts, err := expectedRunnerHosts(expectedRunnerHostsSetting())
 	if err != nil {
 		return err
 	}

@@ -19,13 +19,6 @@ const (
 	deviceOfflineThresholdDefault = 48 * time.Hour
 )
 
-var (
-	// dnsSilenceDuration and deviceOfflineDuration are configurable per
-	// environment, following the existing envInt() configuration convention.
-	dnsSilenceDuration    = envDurationMinutes("DNS_SILENCE_MINUTES", int(dnsSilenceThresholdDefault/time.Minute))
-	deviceOfflineDuration = envDurationHours("DEVICE_OFFLINE_HOURS", int(deviceOfflineThresholdDefault/time.Hour))
-)
-
 func envDurationMinutes(key string, defaultMinutes int) time.Duration {
 	if v := os.Getenv(key); v != "" {
 		var i int
