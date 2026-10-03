@@ -1,3 +1,14 @@
+import type {ScreenTimeEntry} from './components/charts/screenTimeChartMath'
+
+export const MEDIA_CATEGORIES = ['education', 'gaming', 'music', 'entertainment', 'social', 'news', 'sports', 'other'] as const
+export type MediaCategory = typeof MEDIA_CATEGORIES[number]
+/** Below this the AI's category is shown as a guess. */
+export const MEDIA_CATEGORY_CONFIDENT = 60
+
+export function isMediaCategory(value: unknown): value is MediaCategory {
+  return typeof value === 'string' && (MEDIA_CATEGORIES as readonly string[]).includes(value)
+}
+
 export interface MediaActivity {
   id: string
   client_activity_id: string
@@ -9,11 +20,18 @@ export interface MediaActivity {
   subtitle: string | null
   artwork_sha256?: string | null
   app_icon_sha256?: string | null
+  category?: MediaCategory | null
+  category_confidence?: number | null
   media_duration_ms: number | null
   first_started_at: string
   last_ended_at: string
   observed_playing_ms: number
   playing_ms: number
+}
+
+/** Played time per app in the shape the shared screen-time donut draws. */
+export function mediaAppChartEntries(apps: readonly MediaAppTotal[]): ScreenTimeEntry[] {
+  return apps.map(app => ({package_name: app.package_name, app_label: app.app_name, foreground_ms: app.playing_ms}))
 }
 
 export interface MediaAppTotal {
@@ -94,6 +112,8 @@ export function normalizeMediaActivity(value: unknown): MediaActivity | null {
     subtitle: optionalString(value.subtitle),
     artwork_sha256: optionalHash(value.artwork_sha256),
     app_icon_sha256: optionalHash(value.app_icon_sha256),
+    category: isMediaCategory(value.category) ? value.category : null,
+    category_confidence: isMediaCategory(value.category) ? nonNegativeInteger(value.category_confidence) : null,
     media_duration_ms: nonNegativeInteger(value.media_duration_ms),
     first_started_at: firstStartedAt,
     last_ended_at: lastEndedAt,

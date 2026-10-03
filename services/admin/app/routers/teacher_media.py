@@ -89,6 +89,14 @@ def _decode_media_cursor(value: str) -> tuple[datetime, uuid.UUID]:
         ) from None
 
 
+def _hide_content_details(item: MediaActivityRead) -> None:
+    """Teachers see the app and AI category; titles and artwork stay dev-only."""
+    item.title = None
+    item.creator = None
+    item.subtitle = None
+    item.artwork_sha256 = None
+
+
 @router.get("/media-activities", response_model=DataResponse[MediaActivityPage])
 @limiter.limit("100/minute")
 async def list_media_activities(
@@ -173,6 +181,8 @@ async def list_media_activities(
     items: list[MediaActivityRead] = []
     for activity in activities:
         item = MediaActivityRead.model_validate(activity)
+        if teacher.role != "dev":
+            _hide_content_details(item)
         item.playing_ms = clips_for_activity(
             clips.get(activity.id, []), range_start, range_end
         )
@@ -267,6 +277,17 @@ async def get_media_asset(
         raise HTTPException(status_code=400, detail="Invalid media asset hash")
     if teacher.role != "dev":
         await _get_owned_device(device_id, teacher, session)
+        # Artwork shows what was played; teachers may only load app icons.
+        is_app_icon = await session.scalar(
+            select(
+                exists().where(
+                    MediaActivity.device_id == device_id,
+                    MediaActivity.app_icon_sha256 == sha256,
+                )
+            )
+        )
+        if not is_app_icon:
+            raise HTTPException(status_code=404, detail="Media asset not found")
     asset = await session.get(MediaActivityAsset, (device_id, sha256))
     if asset is None:
         raise HTTPException(status_code=404, detail="Media asset not found")

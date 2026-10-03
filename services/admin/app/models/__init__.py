@@ -42,6 +42,7 @@ from app.models.media_activity import (
     MediaActivity,
     MediaActivityAsset,
     MediaActivityInterval,
+    MediaCategoryCache,
 )
 from app.models.passkey_challenge import PasskeyChallenge
 from app.models.passkey_credential import PasskeyCredential
@@ -83,6 +84,7 @@ __all__ = [
     "MediaActivity",
     "MediaActivityAsset",
     "MediaActivityInterval",
+    "MediaCategoryCache",
     "PasskeyChallenge",
     "PasskeyCredential",
     "RelayActivity",

@@ -218,8 +218,15 @@ def activity_query(
             MediaActivity.last_ended_at,
             MediaActivity.id,
             literal("media"),
-            func.coalesce(MediaActivity.title, MediaActivity.app_name),
-            MediaActivity.app_name,
+            *(
+                (
+                    func.coalesce(MediaActivity.title, MediaActivity.app_name),
+                    MediaActivity.app_name,
+                )
+                if teacher.role == "dev"
+                # Teachers see the app and AI category, never the title.
+                else (MediaActivity.app_name, func.coalesce(MediaActivity.category, ""))
+            ),
         )
         add(
             switches,

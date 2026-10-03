@@ -175,7 +175,6 @@
     "title": "Medya",
     "total_label": "Toplam medya süresi",
     "played": "{duration} oynatıldı",
-    "untitled": "Medya oynatma",
     "empty": "Bu dönemde gözlemlenen medya etkinliği yok.",
     "loading": "Medya etkinliği yükleniyor…",
     "error": "Medya etkinliği yüklenemedi.",
@@ -189,7 +188,25 @@
     "entry_range": "{range} · {app}",
     "duration_hours": "{hours} sa {minutes} dk",
     "duration_minutes": "{minutes} dk {seconds} sn",
-    "duration_seconds": "{seconds} sn"
+    "duration_seconds": "{seconds} sn",
+    "all_apps": "Tüm uygulamalar",
+    "show_all_apps": "Tüm uygulamaları göster",
+    "other_apps": "Diğer uygulamalar",
+    "chart_label": "Uygulamaya göre medya süresi",
+    "chart_description": "En çok kullanılan altı uygulamaya kadar; küçük uygulamalar Diğer uygulamalar altında toplanır. Yalnızca medyasını listelemek için bir uygulama seçin.",
+    "uncategorized": "Kategorize edilmedi",
+    "confidence": "%{value} emin",
+    "uncertain": "Belirsiz ({confidence})",
+    "categories": {
+      "education": "Eğitim",
+      "gaming": "Oyun",
+      "music": "Müzik",
+      "entertainment": "Eğlence",
+      "social": "Sosyal ve vlog",
+      "news": "Haber",
+      "sports": "Spor",
+      "other": "Diğer"
+    }
   },
   "btn": {
     "prev": "Önceki",

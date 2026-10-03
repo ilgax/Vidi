@@ -17,6 +17,8 @@ class MediaActivityRead(BaseModel):
     subtitle: str | None
     artwork_sha256: str | None = None
     app_icon_sha256: str | None = None
+    category: str | None = None
+    category_confidence: int | None = None
     media_duration_ms: int | None
     first_started_at: datetime
     last_ended_at: datetime

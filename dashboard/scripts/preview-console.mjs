@@ -209,7 +209,19 @@ async function api(req, res) {
     if (kind === 'blocks') items = items.filter(i => i.type === 'blocked')
     return send({items, next_cursor: null})
   }
-  if (path === '/teacher/media-activities') return send({items: [], next_cursor: null, summary: {total_playing_ms: 0, apps: []}})
+  if (path === '/teacher/media-activities') {
+    const device = devices.find(d => d.id === url.searchParams.get('device_id')) || devices[0]
+    const media = [
+      ['com.google.android.youtube', 'YouTube', 'gaming', 93, 41], ['com.google.android.youtube', 'YouTube', 'education', 81, 26],
+      ['com.spotify.music', 'Spotify', 'music', null, 18], ['com.google.android.youtube', 'YouTube', 'social', 42, 9],
+      ['com.android.chrome', 'Chrome', 'other', null, 4],
+    ].map(([package_name, app_name, category, category_confidence, minutes], i) => ({
+      id: `media-${i}`, client_activity_id: `media-client-${i}`, device_id: device.id, package_name, app_name, title: null, creator: null, subtitle: null,
+      category, category_confidence, media_duration_ms: null, first_started_at: ago(10 + i * 50 + minutes), last_ended_at: ago(10 + i * 50), observed_playing_ms: minutes * 60_000, playing_ms: minutes * 60_000,
+    }))
+    const apps = ['YouTube', 'Spotify', 'Chrome', 'Vivaldi'].map((app_name, i) => ({package_name: ['com.google.android.youtube', 'com.spotify.music', 'com.android.chrome', 'com.vivaldi.browser'][i], app_name, playing_ms: [1853, 444, 63, 7][i] * 60_000}))
+    return send({items: media, next_cursor: null, summary: {total_playing_ms: apps.reduce((sum, app) => sum + app.playing_ms, 0), apps}})
+  }
   if (path === '/teacher/browsing-activities') return send({items: [], next_cursor: null})
   if (path === '/teacher/devices') return send(devices)
   if (path === '/teacher/dns-stats') return send(dnsStats(url.searchParams.get('window')))

@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 import logging
 import os
 import time
@@ -201,7 +203,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     setup_logging()
     logger.info("Backend starting up")
     await _seed_dev_account()
+    from app.services.media_categories import run_forever
+
+    media_categories = asyncio.create_task(
+        run_forever(
+            async_session_factory,
+            settings.GEMINI_API_KEY,
+            settings.MEDIA_CATEGORY_MODEL,
+            settings.MEDIA_CATEGORY_RPM,
+        )
+    )
     yield
+    media_categories.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await media_categories
     await engine.dispose()
     logger.info("Backend shutting down")
 
