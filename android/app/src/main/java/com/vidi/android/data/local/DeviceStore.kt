@@ -159,6 +159,7 @@ class DeviceStore internal constructor(
         val DEV_PORTAL_BLOCKED = booleanPreferencesKey("dev_portal_blocked")
         val BYPASS_BLOCKING = booleanPreferencesKey("bypass_blocking")
         val STEALTH_MODE = booleanPreferencesKey("stealth_mode")
+        val FULL_TUNNEL = booleanPreferencesKey("full_tunnel")
         val HIDDEN_SCREEN_TIME_PACKAGES = stringPreferencesKey("hidden_screen_time_packages")
         val COMPLETED_SCREEN_TIME_REQUESTS =
             stringPreferencesKey("completed_screen_time_requests")
@@ -197,6 +198,7 @@ class DeviceStore internal constructor(
     val bypassBlockingFlow: Flow<Boolean> =
         dataStore.data.map { it[BYPASS_BLOCKING] ?: false }
     val stealthModeFlow: Flow<Boolean> = dataStore.data.map { it[STEALTH_MODE] ?: false }
+    val fullTunnelFlow: Flow<Boolean> = dataStore.data.map { it[FULL_TUNNEL] ?: false }
     val hiddenScreenTimePackagesFlow: Flow<Set<String>> = dataStore.data.map { preferences ->
         ScreenTimeCompletionLedger.decode(preferences[HIDDEN_SCREEN_TIME_PACKAGES]).toSet()
     }
@@ -404,6 +406,12 @@ class DeviceStore internal constructor(
     suspend fun saveStealthMode(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[STEALTH_MODE] = enabled
+        }
+    }
+
+    suspend fun saveFullTunnel(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[FULL_TUNNEL] = enabled
         }
     }
 
