@@ -27,6 +27,9 @@ import (
 // the nullable migration design; integrityScanFn overrides them.
 func deviceScanFn(id, studentID uuid.UUID) func(...any) error {
 	return func(dest ...any) error {
+		if len(dest) == 3 { // Android update policy settings: none published
+			return nil
+		}
 		*dest[0].(*uuid.UUID) = id
 		*dest[1].(*uuid.UUID) = studentID
 		*dest[2].(*string) = "udid-123"

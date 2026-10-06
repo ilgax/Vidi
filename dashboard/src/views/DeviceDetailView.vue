@@ -88,6 +88,17 @@
                     }}
                   </dd>
                 </div>
+                <div v-if="isDev ? device.app_update?.version_code : appIsOutdated(device.app_update)">
+                  <dt class="compact-label">
+                    {{ t('app_update.app_version') }}
+                  </dt>
+                  <dd class="flex flex-wrap items-center gap-2">
+                    <span v-if="isDev">{{ device.app_update?.version || '—' }} ({{ device.app_update?.version_code }})</span>
+                    <span v-if="device.app_update?.status === 'required' && isDev" class="badge-red">{{ t('app_update.required') }}</span>
+                    <span v-else-if="appIsOutdated(device.app_update)" class="badge-yellow">{{ t('app_update.outdated') }}</span>
+                    <span v-else-if="device.app_update?.status === 'current'" class="badge-green">{{ t('app_update.current') }}</span>
+                  </dd>
+                </div>
                 <div>
                   <dt class="compact-label">
                     {{ t('device_detail.info.last_checkin') }}
@@ -314,6 +325,7 @@ import api from '../api'
 import {useDeviceOperations, submitDeviceOperation} from '../composables/useDeviceOperations'
 import DeviceOperationStatus from '../components/DeviceOperationStatus.vue'
 import type { Device, TeacherProtection } from '../teacherDevice'
+import { appIsOutdated } from '../teacherDevice'
 import {
   activityLocation,
   deviceSections,

@@ -2322,5 +2322,12 @@
     "empty_filtered": "No matching changes.",
     "not_started": "App history starts after Vidi receives this device's first app list.",
     "error": "App history could not be loaded."
+  },
+  "app_update": {
+    "app_version": "App version",
+    "outdated": "Outdated",
+    "required": "Update required",
+    "current": "Up to date",
+    "home_notice": "{count} device has an outdated Vidi app: | {count} devices have an outdated Vidi app:"
   }
 }

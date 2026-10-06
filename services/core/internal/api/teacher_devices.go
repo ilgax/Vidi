@@ -53,6 +53,7 @@ type deviceResponse struct {
 	ProtectionHealthReportedAt *time.Time             `json:"protection_health_reported_at"`
 	Integrity                  *DeviceIntegrityDetail `json:"integrity"`
 	IOS                        *iosDeviceStatus       `json:"ios,omitempty"`
+	AppUpdate                  *deviceAppUpdate       `json:"app_update,omitempty"`
 	EnrolledAt                 time.Time              `json:"enrolled_at"`
 	// Enrollment instance for Media Activity binding. Serialized only on the
 	// enrollment response; omitempty keeps it off teacher device reads.
@@ -232,10 +233,12 @@ func HandleTeacherListDevices(w http.ResponseWriter, r *http.Request) {
 	rows.Close()
 	// Teacher requests retain one connection for their ownership gate. Drain
 	// the device result before enrichment reuses that connection for SQL.
+	updateSettings := loadDeviceAppUpdateSettings(r.Context())
 	for i := range devices {
 		if devices[i].Platform == "ios" {
 			attachIOSStatus(r.Context(), &devices[i])
 		}
+		attachAndroidAppUpdate(&devices[i], updateSettings)
 	}
 	writeJSON(w, http.StatusOK, devices)
 }
@@ -265,6 +268,7 @@ func HandleTeacherGetDevice(w http.ResponseWriter, r *http.Request) {
 	if d.Platform == "ios" {
 		attachIOSStatus(r.Context(), d)
 	}
+	attachAndroidAppUpdate(d, loadDeviceAppUpdateSettings(r.Context()))
 	writeJSON(w, http.StatusOK, d)
 }
 

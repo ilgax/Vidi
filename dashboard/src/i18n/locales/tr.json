@@ -2322,5 +2322,12 @@
     "empty_filtered": "Eşleşen değişiklik yok.",
     "not_started": "Uygulama geçmişi, Vidi bu cihazın ilk uygulama listesini aldıktan sonra başlar.",
     "error": "Uygulama geçmişi yüklenemedi."
+  },
+  "app_update": {
+    "app_version": "Uygulama sürümü",
+    "outdated": "Güncel değil",
+    "required": "Güncelleme zorunlu",
+    "current": "Güncel",
+    "home_notice": "{count} cihazda Vidi uygulaması güncel değil: | {count} cihazda Vidi uygulaması güncel değil:"
   }
 }
