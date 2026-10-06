@@ -44,6 +44,7 @@ class VidiApp : Application(), androidx.work.Configuration.Provider {
         val deviceStore = DeviceStore(this)
         ApiClient.init(deviceStore)
         com.vidi.android.worker.EnforcementRuntime.get(this)
+        com.vidi.android.update.UnlockUpdatePrompt.register(this)
 
         appScope.launch {
             ProtectionHealthCollector.devModeOverride = deviceStore.devModeFlow.first()

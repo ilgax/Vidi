@@ -42,11 +42,14 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_REPAIR_VPN = "com.vidi.android.extra.REPAIR_VPN"
         const val EXTRA_REQUIRED_UPDATE = "com.vidi.android.extra.REQUIRED_UPDATE"
+        const val EXTRA_UPDATE_FROM_UNLOCK = "com.vidi.android.extra.UPDATE_FROM_UNLOCK"
         private const val VPN_REPAIR_REQUEST_CODE = 4101
     }
 
     private val renderedLockState = MutableStateFlow(StoredLockState())
     private val lockStateLoaded = MutableStateFlow(false)
+    // Opened by the unlock prompt: the required-update screen offers Later.
+    private val updateFromUnlock = MutableStateFlow(false)
     private lateinit var appUpdateCoordinator: AppUpdateCoordinator
     private val updateResultLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
@@ -60,6 +63,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        updateFromUnlock.value = intent.getBooleanExtra(EXTRA_UPDATE_FROM_UNLOCK, false)
 
         val deviceStore = DeviceStore(this)
         appUpdateCoordinator = AppUpdateCoordinator(this, updateResultLauncher)
@@ -88,6 +92,7 @@ class MainActivity : ComponentActivity() {
             val lockState by renderedLockState.collectAsState()
             val lockLoaded by lockStateLoaded.collectAsState()
             val updateState by appUpdateCoordinator.state.collectAsState()
+            val fromUnlock by updateFromUnlock.collectAsState()
             val lockActive = startupLockAction(lockState, ZonedDateTime.now()) == StartupLockAction.SHOW
             VidiTheme {
                 val view = androidx.compose.ui.platform.LocalView.current
@@ -114,6 +119,14 @@ class MainActivity : ComponentActivity() {
                             onRetry = appUpdateCoordinator::retryRequiredUpdate,
                             onOpenPlayStore = {
                                 appUpdateCoordinator.openPlayStore(this@MainActivity)
+                            },
+                            onLater = if (fromUnlock) {
+                                {
+                                    updateFromUnlock.value = false
+                                    moveTaskToBack(true)
+                                }
+                            } else {
+                                null
                             },
                         )
                         else -> Box(modifier = Modifier.fillMaxSize()) {
@@ -183,6 +196,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        updateFromUnlock.value = intent.getBooleanExtra(EXTRA_UPDATE_FROM_UNLOCK, false)
         if (intent.getBooleanExtra(EXTRA_REQUIRED_UPDATE, false) &&
             ::appUpdateCoordinator.isInitialized
         ) {
