@@ -88,12 +88,13 @@
                     }}
                   </dd>
                 </div>
-                <div v-if="isDev ? device.app_update?.version_code : appIsOutdated(device.app_update)">
+                <div v-if="isDev ? device.app_update && device.app_update.status !== 'unknown' : appIsOutdated(device.app_update)">
                   <dt class="compact-label">
                     {{ t('app_update.app_version') }}
                   </dt>
                   <dd class="flex flex-wrap items-center gap-2">
-                    <span v-if="isDev">{{ device.app_update?.version || '—' }} ({{ device.app_update?.version_code }})</span>
+                    <span v-if="isDev && device.app_update?.version_code">{{ device.app_update.version || '—' }} ({{ device.app_update.version_code }})</span>
+                    <span v-else-if="isDev">{{ t('app_update.not_reported') }}</span>
                     <span v-if="device.app_update?.status === 'required' && isDev" class="badge-red">{{ t('app_update.required') }}</span>
                     <span v-else-if="appIsOutdated(device.app_update)" class="badge-yellow">{{ t('app_update.outdated') }}</span>
                     <span v-else-if="device.app_update?.status === 'current'" class="badge-green">{{ t('app_update.current') }}</span>

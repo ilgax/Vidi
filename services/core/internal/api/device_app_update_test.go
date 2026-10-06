@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestClassifyAndroidAppVersion(t *testing.T) {
 	latest := int64(10609)
@@ -45,6 +48,19 @@ func TestAttachAndroidAppUpdate(t *testing.T) {
 	attachAndroidAppUpdate(fallback, settings)
 	if fallback.AppUpdate == nil || fallback.AppUpdate.VersionCode != 10609 || fallback.AppUpdate.Status != "current" {
 		t.Fatalf("integrity fallback not used: %+v", fallback.AppUpdate)
+	}
+
+	now := time.Now()
+	legacy := &deviceResponse{Platform: "android", LastManagementCheckin: &now}
+	attachAndroidAppUpdate(legacy, settings)
+	if legacy.AppUpdate == nil || legacy.AppUpdate.Status != "required" {
+		t.Fatalf("a checked-in build without version reporting must be flagged: %+v", legacy.AppUpdate)
+	}
+
+	fresh := &deviceResponse{Platform: "android"}
+	attachAndroidAppUpdate(fresh, settings)
+	if fresh.AppUpdate == nil || fresh.AppUpdate.Status != "unknown" {
+		t.Fatalf("a device that never checked in must stay unknown: %+v", fresh.AppUpdate)
 	}
 
 	ios := &deviceResponse{Platform: "ios"}
