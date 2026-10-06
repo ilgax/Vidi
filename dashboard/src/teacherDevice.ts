@@ -28,6 +28,19 @@ export interface Device {
   protection_health_reported_at: string | null
   integrity: DeviceIntegrity | null
   ios?: IOSDeviceStatus | null
+  app_update?: AppUpdateStatus | null
+}
+// Teachers receive only the status (required is reported as outdated); build
+// numbers are present for the dev dashboard alone.
+export interface AppUpdateStatus {
+  status: 'current' | 'outdated' | 'required' | 'unknown'
+  version?: string
+  version_code?: number
+  latest_release?: string | null
+  latest_version_code?: number | null
+}
+export function appIsOutdated(update: AppUpdateStatus | null | undefined): boolean {
+  return update?.status === 'outdated' || update?.status === 'required'
 }
 export interface ProtectionHealth {
   accessibility?: 'enabled' | 'disabled' | 'not_setup' | 'unknown'

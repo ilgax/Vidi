@@ -58,8 +58,18 @@ func scrubDeviceInternals(value any) any {
 			delete(v, key)
 		}
 		if recovery, ok := v["vpn_recovery"].(map[string]any); ok {
-			for _, key := range []string{"history", "interruptions", "last_result", "build_id", "retry_at_ms", "observed_at_ms", "last_established_at_ms"} {
+			for _, key := range []string{"history", "interruptions", "last_result", "build_id", "app_version", "version_code", "retry_at_ms", "observed_at_ms", "last_established_at_ms"} {
 				delete(recovery, key)
+			}
+		}
+		// Teachers see only whether the app is behind; build numbers and the
+		// minimum-version distinction stay on the dev dashboard.
+		if update, ok := v["app_update"].(map[string]any); ok {
+			if update["status"] == "required" {
+				update["status"] = "outdated"
+			}
+			for _, key := range []string{"version", "version_code", "latest_release", "latest_version_code"} {
+				delete(update, key)
 			}
 		}
 		if _, ok := v["mdm_state"]; ok {

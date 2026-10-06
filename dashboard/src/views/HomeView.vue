@@ -16,6 +16,11 @@
       <span class="ml-1">{{ $t('home.maintenance.active_desc') }}</span>
     </div>
 
+    <div v-if="outdatedDevices.length > 0" role="status" class="rounded-xl bg-amber-50 px-5 py-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
+      <span class="font-semibold">{{ $t('app_update.home_notice', { count: outdatedDevices.length }, outdatedDevices.length) }}</span>
+      <span class="ml-1"><template v-for="(d, index) in outdatedDevices" :key="d.id"><template v-if="index > 0">, </template><RouterLink :to="`/devices/${d.id}`" class="underline underline-offset-2">{{ studentNameForDevice(d.id) }}</RouterLink></template></span>
+    </div>
+
     <template v-if="initialLoading">
       <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
         <div v-for="i in 3" :key="i" class="space-y-3 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
@@ -198,6 +203,7 @@ import {useIncidentCounts} from '../composables/useIncidentCounts'
 import {acquireRefreshResource, currentResourceKey, useRefreshResource} from '../composables/useRefreshResource'
 import {useWsStore} from '../stores/ws'
 import {useAuthStore} from '../stores/auth'
+import {appIsOutdated, type AppUpdateStatus} from '../teacherDevice'
 import {useConfirm} from '../composables/useConfirm'
 import {greetingMessage} from '../greeting'
 import DnsActivityArea from '../components/charts/DnsActivityArea.vue'
@@ -235,6 +241,7 @@ interface Device {
   management_status: 'online' | 'offline'
   dns_status: 'active' | 'silent' | 'degraded' | 'unknown'
   vpn_suspected: boolean
+  app_update?: AppUpdateStatus | null
 }
 
 interface Student {
@@ -263,6 +270,7 @@ const greeting = computed(() => {
 })
 
 const deviceCount = ref<number | null>(null)
+const outdatedDevices = ref<Device[]>([])
 const onlineDeviceCount = ref<number | null>(null)
 const incidentCounts = useIncidentCounts()
 const alertCount = computed(() => incidentCounts.counts.value?.teacher ?? null)
@@ -606,6 +614,7 @@ watch(devicesResource.snapshot, rows => {
   deviceCount.value = enrolled?.length ?? null
   onlineDeviceCount.value = enrolled?.filter(row => row.management_status === 'online').length ?? null
   deviceMap.value = new Map((rows ?? []).map(row => [row.id, row]))
+  outdatedDevices.value = enrolled?.filter(row => appIsOutdated(row.app_update)) ?? []
 })
 // Resource loading covers both the first read and every later refresh. The
 // page skeleton represents the absence of an initial result, so a resource
