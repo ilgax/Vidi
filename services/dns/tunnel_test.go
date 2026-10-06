@@ -107,7 +107,7 @@ func tunnelTestServer(t *testing.T) (*httptest.Server, *int) {
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				buffer := make([]byte, 1024)
 				for {
 					n, err := c.Read(buffer)
@@ -173,7 +173,7 @@ func TestTunnelCarriesBytesBothWays(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial tunnel: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if err := conn.WriteMessage(websocket.BinaryMessage, []byte("hello")); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestTunnelRequiresWebSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("plain GET status = %d, want 400", resp.StatusCode)
 	}
@@ -214,7 +214,7 @@ func TestTunnelRequiresWebSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("query string status = %d, want 404", resp.StatusCode)
 	}

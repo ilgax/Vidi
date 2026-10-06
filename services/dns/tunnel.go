@@ -126,7 +126,7 @@ func publicTunnelAddress(ip net.IP) bool {
 		return false
 	}
 	if v4 := ip.To4(); v4 != nil {
-		return v4[0] != 0 && !(v4[0] == 255 && v4[1] == 255 && v4[2] == 255 && v4[3] == 255)
+		return v4[0] != 0 && !v4.Equal(net.IPv4bcast)
 	}
 	return true
 }
@@ -251,13 +251,13 @@ func handleTunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
 		return
 	}
-	defer upstream.Close()
+	defer func() { _ = upstream.Close() }()
 
 	conn, err := tunnelUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	// The HTTP server's request deadlines survive the hijack; the tunnel
 	// manages its own idle deadlines from here on.
 	_ = conn.NetConn().SetDeadline(time.Time{})
