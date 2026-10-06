@@ -498,9 +498,10 @@ def test_proxy_overwrites_untrusted_forwarded_for_and_waits_for_core():
 
     assert "$proxy_add_x_forwarded_for" not in proxy
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in proxy
-    # Two server blocks, two /dns-query locations each restating the header
-    # so the DNS service still receives the real client IP.
-    assert proxy.count("X-Forwarded-For $remote_addr") == 5
+    # Two server blocks, two /dns-query locations and the /tunnel location
+    # each restating the header so the DNS service still receives the real
+    # client IP.
+    assert proxy.count("X-Forwarded-For $remote_addr") == 6
     assert "      core:\n        condition: service_healthy" in proxy_service
 
 
@@ -715,12 +716,12 @@ def test_proxy_doh_forwarding_headers_do_not_leak_client_headers():
     # Both routes must keep resisting caller-supplied forwarded headers: the
     # header is overwritten wholesale with the proxy's own RemoteAddr, never
     # appended to a caller-controlled chain, and never built from the
-    # caller-supplied X-Forwarded-For. Each of the two server blocks and two
-    # /dns-query locations restates X-Forwarded-For for a total of four.
+    # caller-supplied X-Forwarded-For. The server blocks, the /dns-query
+    # locations and the /tunnel location each restate it.
     proxy = render_proxy()
     assert "$proxy_add_x_forwarded_for" not in proxy
     assert "$http_x_forwarded_for" not in proxy.split("\n  proxy_set_header Upgrade")[0]
-    assert proxy.count("X-Forwarded-For $remote_addr") == 5
+    assert proxy.count("X-Forwarded-For $remote_addr") == 6
 
 
 def test_proxy_mdm_rate_limit_is_certificate_scoped_and_preserves_admin_api():

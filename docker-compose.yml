@@ -197,7 +197,8 @@ services:
       resources:
         limits:
           memory: 256M
-          cpus: "0.25"
+          # Android full-tunnel traffic is copied through this service.
+          cpus: "1.0"
         reservations:
           memory: 16M
 
