@@ -1,8 +1,13 @@
 package api
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestClassifyAndroidAppVersion(t *testing.T) {
@@ -92,5 +97,16 @@ func TestTeacherPayloadHidesAppBuild(t *testing.T) {
 	}
 	if _, ok := recovery["version_code"]; ok {
 		t.Fatalf("teacher vpn_recovery leaks version code: %v", recovery)
+	}
+}
+
+func TestSetUpdateRestrictionRequiresDev(t *testing.T) {
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{"restricted":true}`)), "id", uuid.NewString()),
+		teacherCtx{ID: uuid.New(), Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherSetUpdateRestriction(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("teacher got %d, want 403", rec.Code)
 	}
 }

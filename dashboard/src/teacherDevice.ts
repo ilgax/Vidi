@@ -38,6 +38,7 @@ export interface AppUpdateStatus {
   version_code?: number
   latest_release?: string | null
   latest_version_code?: number | null
+  restricted_version_code?: number | null
 }
 export function appIsOutdated(update: AppUpdateStatus | null | undefined): boolean {
   return update?.status === 'outdated' || update?.status === 'required'

@@ -2328,6 +2328,10 @@
     "outdated": "Güncel değil",
     "required": "Güncelleme zorunlu",
     "not_reported": "Raporlamayacak kadar eski",
+    "restricted": "Güncellenene kadar kısıtlı",
+    "restrict": "Güncellenene kadar kısıtla",
+    "lift_restriction": "Kısıtlamayı kaldır",
+    "restrict_confirm": "Bu cihaz en son sürüme güncellenene kadar Play Store, Google girişi ve Vidi dışındaki her şey engellensin mi?",
     "current": "Güncel",
     "home_notice": "{count} cihazda Vidi uygulaması güncel değil: | {count} cihazda Vidi uygulaması güncel değil:"
   }

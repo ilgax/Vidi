@@ -98,6 +98,14 @@
                     <span v-if="device.app_update?.status === 'required' && isDev" class="badge-red">{{ t('app_update.required') }}</span>
                     <span v-else-if="appIsOutdated(device.app_update)" class="badge-yellow">{{ t('app_update.outdated') }}</span>
                     <span v-else-if="device.app_update?.status === 'current'" class="badge-green">{{ t('app_update.current') }}</span>
+                    <span v-if="isDev && device.app_update?.restricted_version_code" class="badge-red">{{ t('app_update.restricted') }}</span>
+                    <button
+                      v-if="isDev && device.enrollment_status === 'enrolled' && (device.app_update?.restricted_version_code || appIsOutdated(device.app_update))"
+                      type="button"
+                      class="btn-secondary px-2 py-1 text-xs"
+                      :disabled="restrictionSaving"
+                      @click="toggleUpdateRestriction"
+                    >{{ device.app_update?.restricted_version_code ? t('app_update.lift_restriction') : t('app_update.restrict') }}</button>
                   </dd>
                 </div>
                 <div>
@@ -550,6 +558,22 @@ async function retryProtection() {
     toast.add(t('device_ia.action_error'))
   } finally {
     checking.value = false
+  }
+}
+const restrictionSaving = ref(false)
+async function toggleUpdateRestriction() {
+  const update = device.value?.app_update
+  if (!update) return
+  const restricted = !update.restricted_version_code
+  if (restricted && !window.confirm(t('app_update.restrict_confirm'))) return
+  restrictionSaving.value = true
+  try {
+    const r = await api.put(`/teacher/devices/${id}/update-restriction`, { restricted })
+    update.restricted_version_code = r.data.data?.restricted_version_code ?? null
+  } catch {
+    toast.add(t('device_ia.action_error'))
+  } finally {
+    restrictionSaving.value = false
   }
 }
 async function rename() {

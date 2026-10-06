@@ -169,6 +169,11 @@ class Device(Base):
     dns_monitoring_resumed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Developer-set build an Android device must reach; DNS answers only the
+    # update path until then. Core clears it once the device reports it.
+    update_restricted_version_code: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True
+    )
 
     @property
     def enrollment_status(self) -> str:

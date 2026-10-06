@@ -68,7 +68,7 @@ func scrubDeviceInternals(value any) any {
 			if update["status"] == "required" {
 				update["status"] = "outdated"
 			}
-			for _, key := range []string{"version", "version_code", "latest_release", "latest_version_code"} {
+			for _, key := range []string{"version", "version_code", "latest_release", "latest_version_code", "restricted_version_code"} {
 				delete(update, key)
 			}
 		}

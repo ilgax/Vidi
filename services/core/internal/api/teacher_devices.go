@@ -72,6 +72,9 @@ type deviceResponse struct {
 	// Raw recovery-grace column, not serialized; only used to derive
 	// dns_status.
 	dnsMonitoringResumedAt *time.Time
+
+	// Raw developer update restriction, exposed through app_update.
+	updateRestrictedVersionCode *int64
 }
 
 // DeviceIntegrityDetail is the server-derived Play Integrity state exposed to
@@ -95,7 +98,7 @@ const deviceCols = `d.id, d.student_id, d.udid, d.platform, d.name, d.model, d.o
 	d.lock_revision, d.protection_health, d.protection_health_reported_at, d.enrolled_at,
 	d.integrity_state, d.integrity_verdict_json, d.integrity_last_attempted_at,
 	d.integrity_last_success_at, d.integrity_last_error_category, d.integrity_last_error_message,
-	d.dns_monitoring_resumed_at, d.last_private_relay_attempt_at`
+	d.dns_monitoring_resumed_at, d.last_private_relay_attempt_at, d.update_restricted_version_code`
 
 func scanDevice(s scanner) (*deviceResponse, error) {
 	var d deviceResponse
@@ -112,6 +115,7 @@ func scanDevice(s scanner) (*deviceResponse, error) {
 		&d.integrityLastSuccessAt, &d.integrityLastErrorCategory, &d.integrityLastErrorMessage,
 		&d.dnsMonitoringResumedAt,
 		&d.LastPrivateRelayAttemptAt,
+		&d.updateRestrictedVersionCode,
 	); err != nil {
 		return nil, err
 	}
@@ -233,11 +237,13 @@ func HandleTeacherListDevices(w http.ResponseWriter, r *http.Request) {
 	rows.Close()
 	// Teacher requests retain one connection for their ownership gate. Drain
 	// the device result before enrichment reuses that connection for SQL.
-	updateSettings := loadDeviceAppUpdateSettings(r.Context())
 	for i := range devices {
 		if devices[i].Platform == "ios" {
 			attachIOSStatus(r.Context(), &devices[i])
 		}
+	}
+	updateSettings := loadDeviceAppUpdateSettings(r.Context())
+	for i := range devices {
 		attachAndroidAppUpdate(&devices[i], updateSettings)
 	}
 	writeJSON(w, http.StatusOK, devices)
