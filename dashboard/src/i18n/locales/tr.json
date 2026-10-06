@@ -2327,6 +2327,7 @@
     "app_version": "Uygulama sürümü",
     "outdated": "Güncel değil",
     "required": "Güncelleme zorunlu",
+    "not_reported": "Raporlamayacak kadar eski",
     "current": "Güncel",
     "home_notice": "{count} cihazda Vidi uygulaması güncel değil: | {count} cihazda Vidi uygulaması güncel değil:"
   }

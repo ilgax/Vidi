@@ -59,5 +59,14 @@ func attachAndroidAppUpdate(d *deviceResponse, settings *androidUpdatePolicySett
 		update.LatestVersionCode = settings.LatestVersionCode
 	}
 	update.Status = classifyAndroidAppVersion(update.VersionCode, settings)
+	// Builds that predate version reporting check in without one. They are
+	// older than every build that reports, so they must not hide as unknown.
+	if update.VersionCode <= 0 && settings != nil && settings.LatestVersionCode != nil &&
+		(d.ProtectionHealthReportedAt != nil || d.LastManagementCheckin != nil) {
+		update.Status = "outdated"
+		if settings.MinimumVersionCode > 0 {
+			update.Status = "required"
+		}
+	}
 	d.AppUpdate = update
 }
