@@ -30,7 +30,8 @@ type devicePolicy struct {
 }
 
 type policySnapshot struct {
-	devices map[string]devicePolicy
+	devices          map[string]devicePolicy
+	updateRestricted map[string]bool
 }
 
 type policyDecision struct {
@@ -44,7 +45,7 @@ type policyDecision struct {
 // their DNS events are still logged for attempt detection, but never as manual
 // or category policy metadata.
 func (decision policyDecision) hasTeacherBlockMetadata() bool {
-	return decision.reason != privateRelayBlockReason
+	return decision.reason != privateRelayBlockReason && decision.reason != updateRequiredBlockReason
 }
 
 var (
@@ -90,6 +91,11 @@ func refreshPolicy() bool {
 		return tx.Query(ctx, sql, args...)
 	})
 	if !ok {
+		return false
+	}
+	if next.updateRestricted, ok = loadUpdateRestrictions(ctx, func(ctx context.Context, sql string, args ...any) (policyRows, error) {
+		return tx.Query(ctx, sql, args...)
+	}); !ok {
 		return false
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -242,7 +248,11 @@ func evaluatePolicy(deviceID, domain string) (policyDecision, error) {
 
 	policyMu.RLock()
 	device := activePolicy.devices[deviceID]
+	restricted := activePolicy.updateRestricted[deviceID]
 	policyMu.RUnlock()
+	if restricted && !updateRestrictionAllows(normalized) {
+		return policyDecision{blocked: true, reason: updateRequiredBlockReason}, nil
+	}
 	decision := policy.Evaluate(normalized,
 		func(suffix string) (string, bool) { rule, ok := device.rules[suffix]; return rule.action, ok },
 		func(category string) bool { return device.categories[category] }, classified, false)
@@ -352,14 +362,14 @@ func validatePolicyDecision(decision policyDecision) error {
 	if !decision.blocked && (decision.reason != "" || len(decision.categories) > 0) {
 		return errors.New("unblocked decisions cannot carry block metadata")
 	}
-	if decision.reason != "" && decision.reason != "manual" && decision.reason != "category" && decision.reason != privateRelayBlockReason {
+	if decision.reason != "" && decision.reason != "manual" && decision.reason != "category" && decision.reason != privateRelayBlockReason && decision.reason != updateRequiredBlockReason {
 		return fmt.Errorf("invalid block reason %q", decision.reason)
 	}
 	if decision.reason == "category" && len(decision.categories) == 0 {
 		return errors.New("category decisions require categories")
 	}
-	if decision.reason == privateRelayBlockReason && len(decision.categories) > 0 {
-		return errors.New("private relay decisions cannot carry categories")
+	if (decision.reason == privateRelayBlockReason || decision.reason == updateRequiredBlockReason) && len(decision.categories) > 0 {
+		return errors.New("system block decisions cannot carry categories")
 	}
 	for _, category := range decision.categories {
 		if !containsCategory(stableCategoryIDs, category) {

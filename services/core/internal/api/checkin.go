@@ -157,7 +157,9 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 			observeProtectionIncidents(r.Context(), deviceID, studentID, *req.ProtectionHealth)
 		}
 		broadcastDeviceHealth(r.Context(), studentID, deviceID, *req.ProtectionHealth, now)
-
+		if req.ProtectionHealth.VPNRecovery != nil {
+			clearReachedUpdateRestriction(r.Context(), deviceID.String())
+		}
 	}
 
 	var userSwitchResult *userSwitchPersistenceResult

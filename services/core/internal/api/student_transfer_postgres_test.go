@@ -65,7 +65,7 @@ func TestTeacherDeviceListEnrichesIOSWithOwnershipLease(t *testing.T) {
  ADD integrity_state text, ADD integrity_verdict_json jsonb, ADD integrity_last_attempted_at timestamptz,
  ADD integrity_last_success_at timestamptz, ADD integrity_last_error_category text,
  ADD integrity_last_error_message text, ADD dns_monitoring_resumed_at timestamptz,
- ADD last_private_relay_attempt_at timestamptz;
+ ADD last_private_relay_attempt_at timestamptz, ADD update_restricted_version_code bigint;
  CREATE TABLE mdm_inventory(device_id uuid PRIMARY KEY,payload jsonb,captured_at timestamptz);
  UPDATE devices SET platform='ios',udid=id::text;
  INSERT INTO mdm_inventory SELECT id,'{"OSVersion":"18.0","BatteryLevel":0.9}',now() FROM devices;`)

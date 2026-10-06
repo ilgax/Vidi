@@ -787,6 +787,10 @@ func queueDnsObservation(
 	decision policyDecision,
 	browsing *browsingLogMetadata,
 ) {
+	// Lookups refused while a device must update are not student activity.
+	if decision.reason == updateRequiredBlockReason {
+		return
+	}
 	browsing = browsingMetadataForDecision(domain, decision, browsing)
 	rawAlreadySeen := seen(deviceID, domain)
 	if !rawAlreadySeen {

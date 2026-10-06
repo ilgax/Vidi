@@ -264,6 +264,7 @@ func main() {
 		r.Get("/api/teacher/relay/config", api.HandleRelayConfig)
 		r.Put("/api/teacher/relay/config", api.HandleRelayConfig)
 		r.Put("/api/teacher/devices/{id}", api.HandleTeacherUpdateDevice)
+		r.Put("/api/teacher/devices/{id}/update-restriction", api.HandleTeacherSetUpdateRestriction)
 		r.Delete("/api/teacher/devices/{id}", api.HandleTeacherDeleteDevice)
 		r.Post("/api/teacher/devices/{id}/purge", api.HandleTeacherPurgeDevice)
 		r.Post("/api/teacher/devices/{id}/lock", api.HandleTeacherLockDevice)

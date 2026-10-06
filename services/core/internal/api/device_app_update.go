@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"log/slog"
+	"net/http"
 )
 
 // deviceAppUpdate tells the dashboard which Vidi build an Android device runs
@@ -16,6 +17,9 @@ type deviceAppUpdate struct {
 	// current, outdated (below latest), required (below the minimum) or
 	// unknown (no reported version or no published release).
 	Status string `json:"status"`
+	// Build a developer restricted this device to reach; DNS answers only
+	// the update path until then.
+	RestrictedVersionCode *int64 `json:"restricted_version_code,omitempty"`
 }
 
 // loadDeviceAppUpdateSettings reads the release policy once per response.
@@ -46,7 +50,7 @@ func attachAndroidAppUpdate(d *deviceResponse, settings *androidUpdatePolicySett
 	if d.Platform != "android" || d.RemovedAt != nil {
 		return
 	}
-	update := &deviceAppUpdate{}
+	update := &deviceAppUpdate{RestrictedVersionCode: d.updateRestrictedVersionCode}
 	if d.ProtectionHealth != nil && d.ProtectionHealth.VPNRecovery != nil {
 		update.Version = d.ProtectionHealth.VPNRecovery.AppVersion
 		update.VersionCode = int64(d.ProtectionHealth.VPNRecovery.VersionCode)
@@ -69,4 +73,85 @@ func attachAndroidAppUpdate(d *deviceResponse, settings *androidUpdatePolicySett
 		}
 	}
 	d.AppUpdate = update
+}
+
+type updateRestrictionRequest struct {
+	Restricted *bool `json:"restricted"`
+}
+
+// HandleTeacherSetUpdateRestriction lets a developer restrict an Android
+// device to the update path until it reports the current latest build.
+func HandleTeacherSetUpdateRestriction(w http.ResponseWriter, r *http.Request) {
+	t := teacherFromCtx(r.Context())
+	if t.Role != "dev" {
+		http.Error(w, "dev role required", http.StatusForbidden)
+		return
+	}
+	deviceID, ok := deviceIDParam(w, r)
+	if !ok {
+		return
+	}
+	var request updateRestrictionRequest
+	if err := decodeSingleJSON(r, &request); err != nil || request.Restricted == nil {
+		http.Error(w, "restricted is required", http.StatusBadRequest)
+		return
+	}
+
+	pool := dbForContext(r.Context())
+	var target *int64
+	if *request.Restricted {
+		settings, err := readAndroidUpdatePolicySettings(r.Context(), pool)
+		if err != nil {
+			slog.Error("update restriction: read update policy failed", "err", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		if settings.LatestVersionCode == nil || *settings.LatestVersionCode <= 0 {
+			http.Error(w, "no published Android release to update to", http.StatusConflict)
+			return
+		}
+		target = settings.LatestVersionCode
+	}
+
+	tag, err := pool.Exec(r.Context(),
+		`UPDATE devices SET update_restricted_version_code = $1
+		 WHERE id = $2 AND platform = 'android' AND removed_at IS NULL`,
+		target, deviceID)
+	if err != nil {
+		slog.Error("update restriction: write failed", "device_id", deviceID, "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		http.Error(w, "enrolled Android device not found", http.StatusNotFound)
+		return
+	}
+	notifyDNSPolicyChanged(r.Context())
+
+	action := "device_update_restriction_cleared"
+	if target != nil {
+		action = "device_update_restriction_set"
+	}
+	actorID, actorRole := auditActor(t)
+	auditEventWithDB(r.Context(), pool, actorID.String(), actorRole, action, "device", deviceID.String())
+
+	writeJSON(w, http.StatusOK, map[string]any{"restricted_version_code": target})
+}
+
+// clearReachedUpdateRestriction lifts a restriction as soon as the device's
+// persisted health reports the target build, and wakes DNS to drop it.
+func clearReachedUpdateRestriction(ctx context.Context, deviceID string) {
+	tag, err := dbForContext(ctx).Exec(ctx,
+		`UPDATE devices SET update_restricted_version_code = NULL
+		 WHERE id = $1 AND update_restricted_version_code IS NOT NULL
+		   AND COALESCE((protection_health->'vpn_recovery'->>'version_code')::bigint, 0) >= update_restricted_version_code`,
+		deviceID)
+	if err != nil {
+		slog.Warn("checkin: update restriction lift failed", "device_id", deviceID, "err", err)
+		return
+	}
+	if tag.RowsAffected() > 0 {
+		slog.Info("Update restriction lifted", "event_type", "device.update_restriction_lifted", "device_id", deviceID)
+		notifyDNSPolicyChanged(ctx)
+	}
 }
