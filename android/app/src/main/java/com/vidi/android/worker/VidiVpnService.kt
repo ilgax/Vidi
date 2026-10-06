@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ProxyInfo
 import android.net.VpnService
 import android.net.ConnectivityManager
 import android.net.Network
@@ -369,6 +370,14 @@ class VidiVpnService : VpnService() {
     @Volatile
     private var cachedHiddenPackages: Set<String> = emptySet()
     @Volatile private var appliedDeveloperExclusions: Set<String>? = null
+    @Volatile private var cachedFullTunnel = false
+    @Volatile private var appliedFullTunnel: Boolean? = null
+    private val fullTunnelProxy by lazy {
+        FullTunnelProxy(
+            tunnelUrl = VpnRoutingPolicy.tunnelEndpoint(BuildConfig.API_BASE_URL),
+            deviceToken = { cachedDeviceId },
+        )
+    }
     private lateinit var connectivityManager: ConnectivityManager
     private val browserPackageRegistry by lazy { BrowserPackageRegistry(packageManager) }
     private val enforcementRuntime by lazy { EnforcementRuntime.get(this) }
@@ -487,6 +496,19 @@ class VidiVpnService : VpnService() {
         }
         scope.launch {
             deviceStore.hiddenScreenTimePackagesFlow.collect { cachedHiddenPackages = it }
+        }
+        scope.launch {
+            deviceStore.fullTunnelFlow.collect { enabled ->
+                cachedFullTunnel = enabled
+                // The proxy is part of the VPN configuration, so a change
+                // needs the tunnel re-established.
+                if (_connectionState.value && appliedFullTunnel != null && appliedFullTunnel != enabled) {
+                    recoveryHandler.post {
+                        stopTunnel()
+                        requestTunnelRecoveryNow()
+                    }
+                }
+            }
         }
         registerBrowserPackageReceiver()
         refreshBrowserPackagesAsync()
@@ -707,10 +729,22 @@ class VidiVpnService : VpnService() {
         ) return
 
         val exclusions = installedDeveloperExclusions(this, cachedStealthActive, cachedHiddenPackages)
+        val fullTunnel = cachedFullTunnel
+        val proxyPort = if (fullTunnel) {
+            runCatching { fullTunnelProxy.start() }
+                .onFailure { Log.e("VidiVpn", "Full-tunnel proxy failed to start", it) }
+                .getOrNull()
+        } else {
+            fullTunnelProxy.stop()
+            null
+        }
 
-        val vpnInterface = establishTunnel(ipv6 = true, exclusions)
-            ?: establishTunnel(ipv6 = false, exclusions)
-        if (vpnInterface != null) appliedDeveloperExclusions = exclusions
+        val vpnInterface = establishTunnel(ipv6 = true, exclusions, proxyPort)
+            ?: establishTunnel(ipv6 = false, exclusions, proxyPort)
+        if (vpnInterface != null) {
+            appliedDeveloperExclusions = exclusions
+            appliedFullTunnel = fullTunnel
+        }
         if (vpnInterface == null) {
             Log.e("VidiVpn", "VPN interface establishment returned null")
             _connectionState.value = false
@@ -744,6 +778,7 @@ class VidiVpnService : VpnService() {
     private fun establishTunnel(
         ipv6: Boolean,
         exclusions: Set<String>,
+        proxyPort: Int? = null,
     ): ParcelFileDescriptor? {
         return try {
             val builder = Builder()
@@ -765,6 +800,17 @@ class VidiVpnService : VpnService() {
 
             builder.addRoute(VpnRoutingPolicy.DNS_ADDRESS, 32)
             exclusions.forEach(builder::addDisallowedApplication)
+            // Full-tunnel mode: apps on the VPN network send web traffic to
+            // the local proxy, which carries it to the Vidi server.
+            proxyPort?.let {
+                builder.setHttpProxy(
+                    ProxyInfo.buildDirectProxy(
+                        VpnRoutingPolicy.LOCAL_PROXY_HOST,
+                        it,
+                        VpnRoutingPolicy.LOCAL_PROXY_EXCLUSIONS,
+                    ),
+                )
+            }
             builder.establish()
         } catch (e: Exception) {
             Log.e("VidiVpn", "VPN establishment failed (ipv6=$ipv6)", e)
@@ -998,6 +1044,7 @@ class VidiVpnService : VpnService() {
 
     private fun stopVpn() {
         stopTunnel()
+        fullTunnelProxy.stop()
         unregisterBrowserPackageReceiver()
         dnsControllerStarted = false
         dnsFailOpenController.stop()

@@ -29,6 +29,10 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +100,8 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     val dnsStatus by deviceStore.dnsStatusFlow.collectAsState(initial = "unknown")
     val devPortalBlocked by deviceStore.devPortalBlockedFlow.collectAsState(initial = false)
     val homeImageUrl by deviceStore.homeImageUrlFlow.collectAsState(initial = null)
+    val fullTunnelEnabled by deviceStore.fullTunnelFlow.collectAsState(initial = false)
+    val coroutineScope = rememberCoroutineScope()
     val vpnConnected by VidiVpnService.connectionState.collectAsState()
     
     // Easter Egg Logic
@@ -427,6 +433,10 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
         checks = checks,
         deviceId = deviceId,
         homeImageUrl = homeImageUrl,
+        fullTunnelEnabled = fullTunnelEnabled,
+        onFullTunnelChange = { enabled ->
+            coroutineScope.launch { deviceStore.saveFullTunnel(enabled) }
+        },
         onNavigateToEnroll = onNavigateToEnroll,
         onStartMonitoring = ::startMonitoring,
         onFocusTap = {
@@ -461,6 +471,8 @@ internal fun StatusLayout(
     onStartMonitoring: () -> Unit,
     onFocusTap: () -> Unit,
     homeImageUrl: String? = null,
+    fullTunnelEnabled: Boolean = false,
+    onFullTunnelChange: ((Boolean) -> Unit)? = null,
 ) {
     val palette = LocalVidiPalette.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -564,6 +576,10 @@ internal fun StatusLayout(
 
                 Spacer(Modifier.height(22.dp))
                 Reveal(160) { ChecksCard(checks) }
+                if (onFullTunnelChange != null) {
+                    Spacer(Modifier.height(16.dp))
+                    Reveal(190) { FullTunnelCard(fullTunnelEnabled, onFullTunnelChange) }
+                }
                 Spacer(Modifier.height(22.dp))
                 Box(Modifier.layoutId(FocusSlot)) {
                     Reveal(220) { FocusCard(imageUrl = homeImageUrl, onTap = onFocusTap) }
@@ -722,6 +738,33 @@ private fun ChecksCard(checks: List<ProtectionCheck>) {
                     Text(stringResource(if (showReady) R.string.checks_hide_ready else R.string.checks_show_all))
                 }
             }
+        }
+    }
+}
+
+/** Full-tunnel switch: routes web traffic through Vidi to get past network blocks. */
+@Composable
+private fun FullTunnelCard(enabled: Boolean, onChange: (Boolean) -> Unit) {
+    val palette = LocalVidiPalette.current
+    VidiCard(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .toggleable(value = enabled, role = Role.Switch, onValueChange = onChange)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.full_tunnel_title), style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    stringResource(R.string.full_tunnel_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Switch(checked = enabled, onCheckedChange = null)
         }
     }
 }
