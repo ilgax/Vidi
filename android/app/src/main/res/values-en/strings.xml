@@ -149,6 +149,8 @@
     <string name="welcome_subtitle">Scan the code from your teacher to connect this device.</string>
     <string name="checks_summary">Ready: %1$d/%2$d</string>
     <string name="checks_show_all">Show all checks</string>
+    <string name="full_tunnel_title">Bypass network restrictions</string>
+    <string name="full_tunnel_subtitle">Sends browser and app traffic through Vidi so school Wi-Fi blocks don\'t apply. Vidi\'s own rules still apply.</string>
     <string name="checks_hide_ready">Hide ready checks</string>
     <string name="check_ready">Ready</string>
     <string name="security_key_override_title">Security key override</string>

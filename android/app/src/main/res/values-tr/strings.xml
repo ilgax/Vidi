@@ -149,6 +149,8 @@
     <string name="welcome_subtitle">Bu cihazı bağlamak için öğretmeninizin verdiği kodu tarayın.</string>
     <string name="checks_summary">Hazır: %1$d/%2$d</string>
     <string name="checks_show_all">Tüm kontrolleri göster</string>
+    <string name="full_tunnel_title">Ağ kısıtlamalarını aş</string>
+    <string name="full_tunnel_subtitle">Tarayıcı ve uygulama trafiğini Vidi üzerinden gönderir, böylece okul Wi-Fi engelleri uygulanmaz. Vidi kuralları geçerli olmaya devam eder.</string>
     <string name="checks_hide_ready">Hazır kontrolleri gizle</string>
     <string name="check_ready">Hazır</string>
     <string name="security_key_override_title">Güvenlik anahtarı ile geçersiz kılma</string>

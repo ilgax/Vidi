@@ -88,6 +88,10 @@ func credentialSafeHandler(next http.Handler) http.Handler {
 			handleDoH(w, r)
 			return
 		}
+		if r.URL.Path == tunnelPath && r.URL.RawPath == "" && r.URL.RawQuery == "" {
+			handleTunnel(w, r)
+			return
+		}
 		// nginx can route a normalized URI while forwarding the original path.
 		// Never let an unknown/dot-segment/double-slash path reach redirects or
 		// URL-capturing middleware, even when it disguises the DNS prefix.
