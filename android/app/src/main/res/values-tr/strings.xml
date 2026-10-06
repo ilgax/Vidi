@@ -39,6 +39,7 @@
     <string name="update_required_title">Güncelleme gerekli</string>
     <string name="update_required_message">Devam edebilmeniz için bu uygulamanın güncellenmesi gerekiyor.</string>
     <string name="update_required_retry">Yeniden dene</string>
+    <string name="update_required_later">Daha sonra</string>
     <string name="update_required_open_play">Google Play’i aç</string>
     <string name="update_ready_title">Güncelleme hazır</string>
     <string name="update_ready_action">Yeniden başlat</string>

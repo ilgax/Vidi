@@ -39,6 +39,7 @@
     <string name="update_required_title">Update required</string>
     <string name="update_required_message">This app needs an update before you can continue.</string>
     <string name="update_required_retry">Try again</string>
+    <string name="update_required_later">Later</string>
     <string name="update_required_open_play">Open Google Play</string>
     <string name="update_ready_title">Update ready</string>
     <string name="update_ready_action">Restart</string>

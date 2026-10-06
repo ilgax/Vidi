@@ -31,6 +31,7 @@ import com.vidi.android.ui.theme.VidiMark
 fun AppUpdateRequiredScreen(
     onRetry: () -> Unit,
     onOpenPlayStore: () -> Unit,
+    onLater: (() -> Unit)? = null,
 ) {
     val palette = LocalVidiPalette.current
     Surface(
@@ -68,6 +69,12 @@ fun AppUpdateRequiredScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth().height(56.dp)) {
                         Text(stringResource(R.string.update_required_retry), style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (onLater != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        TextButton(onClick = onLater, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                            Text(stringResource(R.string.update_required_later), style = MaterialTheme.typography.titleMedium)
+                        }
                     }
                 }
             }
