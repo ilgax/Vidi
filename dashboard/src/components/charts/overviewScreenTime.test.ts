@@ -95,7 +95,7 @@ describe('overview aggregate response validation', () => {
     expect(normalizeOverviewScreenTime(validResponse({categories: [{id: 'social', average_ms: 1, share: '1'}]}), 'today')).toBeNull()
   })
 
-  it('maps categories in the fixed catalog order and drops unknown ids', () => {
+  it('sorts categories by time, keeps catalog order for ties, and drops unknown ids', () => {
     const categories = overviewScreenTimeCategories(normalizeOverviewScreenTime(validResponse({
       categories: [
         {id: 'social', average_ms: 2_000, share: 0.5},
@@ -104,6 +104,14 @@ describe('overview aggregate response validation', () => {
       ],
     }), 'today'))
     expect(categories.map(category => category.id)).toEqual(['audio', 'social'])
+    const sorted = overviewScreenTimeCategories(normalizeOverviewScreenTime(validResponse({
+      categories: [
+        {id: 'audio', average_ms: 1_000, share: 0.1},
+        {id: 'video', average_ms: 3_000, share: 0.3},
+        {id: 'social', average_ms: 6_000, share: 0.6},
+      ],
+    }), 'today'))
+    expect(sorted.map(category => category.id)).toEqual(['social', 'video', 'audio'])
   })
 })
 

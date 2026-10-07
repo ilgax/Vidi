@@ -47,8 +47,8 @@ function aggregate(overrides: SummaryOverrides = {}, window: TestWindow = 'today
 }
 function mixedCategories(window: TestWindow = 'today') {
   return aggregate({categories: [
-    {id: 'audio', average_ms: 1_200_000, share: 1 / 3},
-    {id: 'social', average_ms: 2_400_000, share: 2 / 3},
+    {id: 'audio', average_ms: 2_400_000, share: 2 / 3},
+    {id: 'social', average_ms: 1_200_000, share: 1 / 3},
   ], average_ms: 3_600_000}, window)
 }
 function deferred<T>() {
@@ -298,12 +298,12 @@ describe('overview screen time', () => {
     const sectors = wrapper.findAll('.screen-time-segment')
     expect(wrapper.get('.ring-label strong').text()).toBe('1h 0m')
     await sectors[0]!.trigger('pointerenter')
-    expect(wrapper.get('.ring-label').text()).toContain('20mAudio · 33%')
+    expect(wrapper.get('.ring-label').text()).toContain('40mAudio · 67%')
     expect(sectors[1]!.classes()).toContain('is-muted')
     await sectors[0]!.trigger('pointerleave')
     expect(wrapper.get('.ring-label strong').text()).toBe('1h 0m')
     await wrapper.findAll('.category-button')[1]!.trigger('pointerenter')
-    expect(wrapper.get('.ring-label').text()).toContain('40mSocial · 67%')
+    expect(wrapper.get('.ring-label').text()).toContain('20mSocial · 33%')
     await wrapper.findAll('.category-button')[1]!.trigger('pointerleave')
     expect(wrapper.get('.ring-label strong').text()).toBe('1h 0m')
   })
@@ -317,9 +317,9 @@ describe('overview screen time', () => {
     expect(wrapper.findAll('.category-button')[0]!.attributes('aria-pressed')).toBe('true')
     expect(wrapper.get('.screen-time-selection').text()).toContain('Selected: Audio')
     await sectors[1]!.trigger('pointerenter')
-    expect(wrapper.get('.ring-label strong').text()).toBe('40m')
-    await sectors[1]!.trigger('pointerleave')
     expect(wrapper.get('.ring-label strong').text()).toBe('20m')
+    await sectors[1]!.trigger('pointerleave')
+    expect(wrapper.get('.ring-label strong').text()).toBe('40m')
     await sectors[0]!.trigger('click')
     expect(sectors[0]!.attributes('aria-pressed')).toBe('false')
     await wrapper.findAll('.category-button')[1]!.trigger('click')
@@ -334,7 +334,7 @@ describe('overview screen time', () => {
     const wrapper = await render()
     const sector = wrapper.get('.screen-time-segment')
     await sector.trigger('focus')
-    expect(wrapper.get('.ring-label strong').text()).toBe('20m')
+    expect(wrapper.get('.ring-label strong').text()).toBe('40m')
     await sector.trigger('keydown', {key: 'Enter'})
     await sector.trigger('blur')
     expect(sector.attributes('aria-pressed')).toBe('true')

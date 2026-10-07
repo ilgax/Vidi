@@ -165,8 +165,9 @@ export function nextSchoolMidnight(timezone: string, timestamp = Date.now()): nu
   return candidate
 }
 
-// Positive-contribution categories in the fixed catalog order, with the
-// frontend's colors and labels. The server already filters zero categories.
+// Positive-contribution categories sorted by time (largest first; ties keep the
+// catalog order), with the frontend's colors and labels. The server already
+// filters zero categories.
 export function overviewScreenTimeCategories(response: OverviewScreenTimeResponse | null): OverviewScreenTimeCategory[] {
   if (!response) return []
   const byId = new Map(response.categories.map(category => [category.id, category]))
@@ -174,5 +175,5 @@ export function overviewScreenTimeCategories(response: OverviewScreenTimeRespons
     const category = byId.get(meta.id)
     if (!category || category.share <= 0) return []
     return [{id: meta.id as string, color: meta.color as string, averageMs: category.average_ms, share: category.share}]
-  })
+  }).sort((a, b) => b.averageMs - a.averageMs)
 }
