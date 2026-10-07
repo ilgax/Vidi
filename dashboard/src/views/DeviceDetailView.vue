@@ -88,26 +88,6 @@
                     }}
                   </dd>
                 </div>
-                <div v-if="isDev ? device.app_update && device.app_update.status !== 'unknown' : appIsOutdated(device.app_update)">
-                  <dt class="compact-label">
-                    {{ t('app_update.app_version') }}
-                  </dt>
-                  <dd class="flex flex-wrap items-center gap-2">
-                    <span v-if="isDev && device.app_update?.version_code">{{ device.app_update.version || '—' }} ({{ device.app_update.version_code }})</span>
-                    <span v-else-if="isDev">{{ t('app_update.not_reported') }}</span>
-                    <span v-if="device.app_update?.status === 'required' && isDev" class="badge-red">{{ t('app_update.required') }}</span>
-                    <span v-else-if="appIsOutdated(device.app_update)" class="badge-yellow">{{ t('app_update.outdated') }}</span>
-                    <span v-else-if="device.app_update?.status === 'current'" class="badge-green">{{ t('app_update.current') }}</span>
-                    <span v-if="isDev && device.app_update?.restricted_version_code" class="badge-red">{{ t('app_update.restricted') }}</span>
-                    <button
-                      v-if="isDev && device.enrollment_status === 'enrolled' && (device.app_update?.restricted_version_code || appIsOutdated(device.app_update))"
-                      type="button"
-                      class="btn-secondary px-2 py-1 text-xs"
-                      :disabled="restrictionSaving"
-                      @click="toggleUpdateRestriction"
-                    >{{ device.app_update?.restricted_version_code ? t('app_update.lift_restriction') : t('app_update.restrict') }}</button>
-                  </dd>
-                </div>
                 <div>
                   <dt class="compact-label">
                     {{ t('device_detail.info.last_checkin') }}
@@ -287,6 +267,31 @@
             :busy="checking"
             @retry="retryProtection"
           />
+          <section
+            v-if="appIsOutdated(device.app_update) || (isDev && device.app_update?.restricted_version_code)"
+            class="card flex flex-wrap items-center gap-3"
+            role="status"
+          >
+            <UiIcon name="info" class="text-sky-600 dark:text-sky-300" />
+            <div class="min-w-0 flex-1">
+              <p class="font-semibold">{{ t('app_update.outdated_title') }}</p>
+              <p class="text-sm text-slate-500 dark:text-slate-400">
+                {{ t('app_update.outdated_body') }}
+                <template v-if="isDev">
+                  · {{ device.app_update?.version_code ? `${device.app_update.version || '—'} (${device.app_update.version_code})` : t('app_update.not_reported') }}
+                  <template v-if="device.app_update?.status === 'required'"> · {{ t('app_update.required') }}</template>
+                </template>
+              </p>
+            </div>
+            <span v-if="isDev && device.app_update?.restricted_version_code" class="badge-red">{{ t('app_update.restricted') }}</span>
+            <button
+              v-if="isDev && device.enrollment_status === 'enrolled'"
+              type="button"
+              class="btn-secondary px-2 py-1 text-xs"
+              :disabled="restrictionSaving"
+              @click="toggleUpdateRestriction"
+            >{{ device.app_update?.restricted_version_code ? t('app_update.lift_restriction') : t('app_update.restrict') }}</button>
+          </section>
           <IncidentSummary :device-id="id" />
         </template>
         <template v-else-if="activeTab === 'settings'">
@@ -355,6 +360,7 @@ import AppBlockingPanel from '../components/AppBlockingPanel.vue'
 import IOSCompliancePanel from '../components/IOSCompliancePanel.vue'
 import DeviceAppHistoryPanel from '../components/DeviceAppHistoryPanel.vue'
 import IncidentSummary from '../components/IncidentSummary.vue'
+import UiIcon from '../components/UiIcon.vue'
 const route = useRoute(),
   router = useRouter(),
   { t, locale } = useI18n(),

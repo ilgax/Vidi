@@ -2332,7 +2332,8 @@
     "restrict": "Restrict until updated",
     "lift_restriction": "Lift restriction",
     "restrict_confirm": "Block everything except Play Store, Google sign-in and Vidi on this device until it updates to the latest version?",
-    "current": "Up to date",
-    "home_notice": "{count} device has an outdated Vidi app: | {count} devices have an outdated Vidi app:"
+    "outdated_title": "Vidi app is outdated",
+    "outdated_body": "This device runs an old version of the Vidi app. Ask the student to update it from Play Store.",
+    "current": "Up to date"
   }
 }

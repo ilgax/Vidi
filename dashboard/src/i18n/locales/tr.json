@@ -2332,7 +2332,8 @@
     "restrict": "Güncellenene kadar kısıtla",
     "lift_restriction": "Kısıtlamayı kaldır",
     "restrict_confirm": "Bu cihaz en son sürüme güncellenene kadar Play Store, Google girişi ve Vidi dışındaki her şey engellensin mi?",
-    "current": "Güncel",
-    "home_notice": "{count} cihazda Vidi uygulaması güncel değil: | {count} cihazda Vidi uygulaması güncel değil:"
+    "outdated_title": "Vidi uygulaması güncel değil",
+    "outdated_body": "Bu cihazda Vidi uygulamasının eski bir sürümü var. Öğrenciden Play Store'dan güncellemesini isteyin.",
+    "current": "Güncel"
   }
 }

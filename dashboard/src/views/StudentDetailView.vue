@@ -50,7 +50,6 @@
                   <span v-else class="badge-green">{{ $t('app.management.online') }}</span>
                   <span :class="dnsStatusBadge(d.dns_status)">{{ dnsStatusLabel(d.dns_status) }}</span>
                   <span v-if="d.vpn_suspected" class="badge-red">{{ $t('app.risk.vpn_suspected') }}</span>
-                  <span v-if="d.enrollment_status !== 'removed' && appIsOutdated(d.app_update)" class="badge-yellow">{{ $t('app_update.outdated') }}</span>
                   <span v-if="d.enrollment_status === 'removed'" class="badge-gray">{{ $t('app.enrollment.removed') }}</span>
                 </div>
               </div>
@@ -142,7 +141,6 @@ import IncidentSummary from '../components/IncidentSummary.vue'
 import IssueTokenDialog from '../components/IssueTokenDialog.vue'
 import StudentTransfer from '../components/StudentTransfer.vue'
 import { useAuthStore } from '../stores/auth'
-import { appIsOutdated, type AppUpdateStatus } from '../teacherDevice'
 import { ref, computed, onMounted, onUnmounted, watch, toRaw } from 'vue'
 import {useRefreshResource, currentResourceKey} from '../composables/useRefreshResource'
 import { useRoute, useRouter } from 'vue-router'
@@ -169,7 +167,6 @@ interface Device {
   management_status: 'online' | 'offline'
   dns_status: 'active' | 'silent' | 'degraded' | 'unknown'
   vpn_suspected: boolean
-  app_update?: AppUpdateStatus | null
   last_checkin: string | null
   last_management_checkin: string | null
   last_dns_at: string | null
