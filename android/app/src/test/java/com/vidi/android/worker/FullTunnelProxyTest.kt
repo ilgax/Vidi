@@ -69,7 +69,7 @@ class FullTunnelProxyTest {
             val proxy = FullTunnelProxy("http://127.0.0.1:${server.port}/tunnel", { "token" })
             val port = proxy.start()
             try {
-                Socket(InetAddress.getLoopbackAddress(), port).use { app ->
+                Socket(VpnRoutingPolicy.LOCAL_PROXY_HOST, port).use { app ->
                     app.soTimeout = 5_000
                     app.getOutputStream().write("CONNECT www.youtube.com:443 HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray())
                     val input = app.getInputStream()
@@ -89,12 +89,24 @@ class FullTunnelProxyTest {
     }
 
     @Test
+    fun `listens on the IPv4 loopback address the VPN advertises`() {
+        val proxy = FullTunnelProxy("http://127.0.0.1:1/tunnel", { "token" })
+        val port = proxy.start()
+        try {
+            // Android's getLoopbackAddress() is ::1; apps are told 127.0.0.1.
+            Socket(java.net.Inet4Address.getByName("127.0.0.1"), port).close()
+        } finally {
+            proxy.stop()
+        }
+    }
+
+    @Test
     fun `reports a blocked site to the app`() {
         FakeTunnelServer(rejectWith = 403).use { server ->
             val proxy = FullTunnelProxy("http://127.0.0.1:${server.port}/tunnel", { "token" })
             val port = proxy.start()
             try {
-                Socket(InetAddress.getLoopbackAddress(), port).use { app ->
+                Socket(VpnRoutingPolicy.LOCAL_PROXY_HOST, port).use { app ->
                     app.soTimeout = 5_000
                     app.getOutputStream().write("CONNECT blocked.example:443 HTTP/1.1\r\n\r\n".toByteArray())
                     val head = ProxyRequestParser.readHead(app.getInputStream())!!
