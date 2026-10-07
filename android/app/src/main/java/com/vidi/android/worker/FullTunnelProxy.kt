@@ -146,7 +146,10 @@ internal class FullTunnelProxy(
         serverSocket?.takeIf { !it.isClosed }?.let { return it.localPort }
         val socket = ServerSocket()
         socket.reuseAddress = true
-        socket.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 128)
+        // Bind the exact address the VPN advertises. On Android,
+        // InetAddress.getLoopbackAddress() is ::1, which never accepts the
+        // apps' connections to 127.0.0.1.
+        socket.bind(InetSocketAddress(InetAddress.getByName(VpnRoutingPolicy.LOCAL_PROXY_HOST), 0), 128)
         val pool = Executors.newCachedThreadPool { runnable ->
             Thread(runnable, "vidi-full-tunnel").apply { isDaemon = true }
         }
