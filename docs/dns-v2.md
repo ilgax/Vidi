@@ -144,6 +144,8 @@ previews contain `/{device_id}/[REDACTED]`; diagnostic overrides are developer-o
    `DNS_PUBLIC_URL=https://dns.umitylmz.com`. The repository does not provision
    public DNS records. Keep this host DNS-only so edge request logging, caches,
    WAF challenges or TLS policies cannot expose/interfere with the bearer path.
+   Exception: the optional outage fallback in `deploy/cloudflare/dns-failover/`
+   proxies only `/dns-query*` through a Worker; see its README for the trade-off.
 3. Extend the publicly trusted TLS certificate SANs to cover the DNS hostname,
    retaining panel and MDM coverage. Use the existing certificate synchronization
    and renewal hook for `/etc/nginx/tls/fullchain.pem` and `privkey.pem`. The

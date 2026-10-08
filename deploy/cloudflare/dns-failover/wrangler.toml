@@ -1,0 +1,14 @@
+# Optional CLI deploy: `npx wrangler deploy` from this folder.
+# The README describes the equivalent dashboard steps.
+name = "vidi-dns-failover"
+main = "worker.js"
+compatibility_date = "2026-09-01"
+workers_dev = false
+
+routes = [
+  { pattern = "dns.umitylmz.com/dns-query*", zone_name = "umitylmz.com" },
+]
+
+# DoH URLs carry the device credential in the path; keep request logs off.
+[observability]
+enabled = false
