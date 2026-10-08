@@ -4,6 +4,7 @@ import java.io.File
 import java.security.MessageDigest
 
 internal const val MEDIA_ASSET_MAX_BYTES = 256 * 1024
+internal const val MEDIA_ASSET_MAX_FILES = 128
 internal val MEDIA_ASSET_HASH = Regex("[0-9a-f]{64}")
 
 internal data class NormalizedMediaAsset(val bytes: ByteArray, val mime: String) {
@@ -38,11 +39,16 @@ internal class MediaAssetStore(private val root: File) {
         if (hash in uploaded) return hash
         val file = File(directory(), hash)
         if (file.exists()) return hash
-        val files = directory().listFiles().orEmpty()
-        // Abandoned, sub-threshold images cannot grow an unbounded disk cache.
-        files.filter { System.currentTimeMillis() - it.lastModified() > MEDIA_ACTIVITY_LOCAL_RETENTION_MS }
-            .forEach { it.delete() }
-        if (directory().listFiles().orEmpty().count { MEDIA_ASSET_HASH.matches(it.name) } >= 128) return null
+        pruneExpired()
+        // Abandoned images (skipped Shorts, sub-threshold songs) are never
+        // marked ready. Evict the oldest of those so they cannot fill the cap
+        // and block every new image until they expire.
+        val stored = directory().listFiles().orEmpty().filter { MEDIA_ASSET_HASH.matches(it.name) }
+        val ready = stored.filter { File(directory(), "${it.name}.ready").exists() }.map { it.name }.toSet()
+        val evictable = stored.filter { it.name !in ready }.sortedBy { it.lastModified() }
+        val excess = stored.size - (MEDIA_ASSET_MAX_FILES - 1)
+        evictable.take(maxOf(0, excess)).forEach { it.delete() }
+        if (directory().listFiles().orEmpty().count { MEDIA_ASSET_HASH.matches(it.name) } >= MEDIA_ASSET_MAX_FILES) return null
         val temporary = File(directory(), "$hash.tmp")
         temporary.outputStream().use { it.write(asset.bytes); it.flush() }
         if (!temporary.renameTo(file)) { temporary.delete(); return null }

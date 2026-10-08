@@ -38,6 +38,27 @@ class MediaAssetStoreTest {
         assertFalse(root.resolve("generation-a/${image.sha256}").exists())
     }
 
+    @Test fun `abandoned images are evicted so a full store still accepts new artwork`() {
+        val root = temporary.newFolder()
+        val store = MediaAssetStore(root)
+        store.activate("generation-a")
+        val readyImage = NormalizedMediaAsset(byteArrayOf(9, 9, 9), "image/jpeg")
+        store.put(readyImage)
+        store.eligible(listOf(readyImage.sha256))
+        // Skipped Shorts leave images that never become ready.
+        repeat(MEDIA_ASSET_MAX_FILES * 2) { index ->
+            val abandoned = NormalizedMediaAsset(byteArrayOf(1, (index shr 8).toByte(), index.toByte()), "image/jpeg")
+            assertEquals(abandoned.sha256, store.put(abandoned))
+        }
+        val fresh = NormalizedMediaAsset(byteArrayOf(7, 7, 7, 7), "image/jpeg")
+        assertEquals(fresh.sha256, store.put(fresh))
+        assertNotNull(store.read(fresh.sha256))
+        assertEquals(listOf(readyImage.sha256), store.pending())
+        assertNotNull(store.read(readyImage.sha256))
+        val stored = root.resolve("generation-a").listFiles()!!.count { MEDIA_ASSET_HASH.matches(it.name) }
+        assertTrue(stored <= MEDIA_ASSET_MAX_FILES)
+    }
+
     @Test fun `unenrollment and a new generation remove old pending assets`() {
         val root = temporary.newFolder()
         val store = MediaAssetStore(root)

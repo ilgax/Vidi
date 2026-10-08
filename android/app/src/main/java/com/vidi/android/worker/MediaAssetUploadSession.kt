@@ -3,17 +3,24 @@ package com.vidi.android.worker
 import com.vidi.android.data.local.EnrollmentIdentity
 import kotlinx.coroutines.CancellationException
 
-/** Returns true only when independent image work needs a later retry. */
+/**
+ * Returns true only when independent image work needs a later retry.
+ *
+ * Activity telemetry always goes first, but waiting for it is not a retry:
+ * the activity worker enqueues this worker again after every acknowledged
+ * batch. Retrying instead grew the backoff to hours during long playback, and
+ * new requests queued behind it, so per-video artwork almost never uploaded.
+ */
 internal class MediaAssetUploadSession(
     private val runtime: MediaActivityRuntime,
     private val send: suspend (EnrollmentIdentity, String, NormalizedMediaAsset) -> Int,
 ) {
     suspend fun upload(): Boolean {
         val identity = runtime.currentEnrollment() ?: return false
-        if (runtime.hasPendingUploads()) return true
+        if (runtime.hasPendingUploads()) return false
         var retry = false
         for (hash in runtime.pendingAssets(identity)) {
-            if (runtime.hasPendingUploads()) return true
+            if (runtime.hasPendingUploads()) return retry
             val asset = runtime.readAsset(identity, hash)
             if (asset == null) {
                 runtime.finishAsset(identity, hash, false)

@@ -108,8 +108,10 @@ class MediaArtworkRuntimeTest {
             sends++
             throw java.io.IOException("offline")
         }
-        assertTrue(uploader.upload())
-        assertEquals(0, sends) // Ordinary telemetry always goes first.
+        // Ordinary telemetry always goes first. Waiting is not a retry: the
+        // activity worker enqueues image work again after its batch.
+        assertFalse(uploader.upload())
+        assertEquals(0, sends)
         val prepared = MediaActivityUploadSession(runtime).prepare(25, 400)!!
         runtime.acknowledge(prepared, result(prepared))
         assertTrue(uploader.upload())
