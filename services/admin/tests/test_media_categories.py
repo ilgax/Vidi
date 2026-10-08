@@ -209,6 +209,7 @@ class FakeSession:
 
     async def execute(self, statement):
         self.log.append(statement.compile().params)
+        return SimpleNamespace(all=list)
 
     async def commit(self):
         pass
@@ -254,3 +255,42 @@ async def test_unsure_answers_are_searched_once(first, searched, stored):
     assert len(requests) == (2 if searched else 1)
     update = log[-1]
     assert (update["category"], update["category_confidence"]) == stored
+
+
+@pytest.mark.asyncio
+async def test_creator_history_is_sent_but_not_part_of_the_cache_key():
+    client, captured = client_returning(
+        gemini_reply({"category": "music", "confidence": 92})
+    )
+    known = mc.MediaItem(**{**ITEM.__dict__, "creator_history": (("music", 4),)})
+    await mc.classify(client, "key", "m", known, None)
+    text = json.loads(captured["request"].content)["contents"][0]["parts"][-1]["text"]
+    assert '"creator_history": {"music": 4}' in text
+    assert mc.input_key(known, "m", False) == mc.input_key(ITEM, "m", False)
+    client, captured = client_returning(
+        gemini_reply({"category": "gaming", "confidence": 90})
+    )
+    await mc.classify(client, "key", "m", ITEM, None)
+    body = json.loads(captured["request"].content)
+    assert "creator_history" not in body["contents"][0]["parts"][-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_creator_history_counts_distinct_confident_titles():
+    from sqlalchemy.dialects import postgresql
+
+    statements = []
+
+    class Session:
+        async def execute(self, statement):
+            statements.append(str(statement.compile(dialect=postgresql.dialect())))
+            return SimpleNamespace(all=lambda: [("music", 4), ("entertainment", 1)])
+
+    assert await mc.creator_history(Session(), "sunniva") == (
+        ("music", 4),
+        ("entertainment", 1),
+    )
+    sql = statements[0]
+    assert "count(distinct(media_activities.title))" in sql
+    assert "media_activities.category_confidence >=" in sql
+    assert "GROUP BY media_activities.category" in sql
