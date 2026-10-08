@@ -1,6 +1,7 @@
 """Media category classifier: package rules, Gemini request/response, visibility."""
 
 import json
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -149,3 +150,107 @@ def test_teacher_cannot_load_artwork(client, mock_session, teacher_id, device_id
     response = client.get(f"/api/teacher/media-assets/{device_id}/{HASH}")
     assert response.status_code == 404
     mock_session.get.assert_not_awaited()
+
+
+def grounded_reply(text):
+    body = {
+        "candidates": [
+            {"content": {"parts": [{"text": text}]}, "finishReason": "STOP"}
+        ]
+    }
+    return httpx.Response(200, json=body)
+
+
+@pytest.mark.asyncio
+async def test_search_request_uses_google_search_without_schema():
+    client, captured = client_returning(
+        grounded_reply('```json\n{"category": "entertainment", "confidence": 88}\n```')
+    )
+    result = await mc.classify(client, "key", "gemini-2.5-flash-lite", ITEM, None, search=True)
+
+    assert result == ("entertainment", 88)
+    body = json.loads(captured["request"].content)
+    assert body["tools"] == [{"google_search": {}}]
+    assert "generation_config" not in body
+    assert "Search Google" in body["contents"][0]["parts"][-1]["text"]
+
+
+def test_search_budget_resets_daily_and_pauses_after_quota():
+    budget = mc.SearchBudget()
+    morning = datetime(2026, 10, 8, 15, 0, tzinfo=UTC)  # 08:00 Pacific
+    assert budget.take(2, morning)
+    assert budget.take(2, morning)
+    assert not budget.take(2, morning)
+    next_day = morning + timedelta(days=1)
+    assert budget.take(2, next_day)
+    budget.pause(next_day)
+    assert not budget.take(2, next_day + timedelta(minutes=5))
+    assert budget.take(2, next_day + timedelta(minutes=11))
+
+
+def test_search_config_is_off_without_model_or_threshold():
+    assert mc.SearchConfig("gemini-2.5-flash-lite", 60, 400).enabled
+    assert not mc.SearchConfig("", 60, 400).enabled
+    assert not mc.SearchConfig("gemini-2.5-flash-lite", 0, 400).enabled
+
+
+class FakeSession:
+    def __init__(self, log):
+        self.log = log
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def get(self, *args):
+        return None
+
+    async def execute(self, statement):
+        self.log.append(statement.compile().params)
+
+    async def commit(self):
+        pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("first", "searched", "stored"),
+    [(40, True, ("entertainment", 85)), (90, False, ("education", 90))],
+)
+async def test_unsure_answers_are_searched_once(first, searched, stored):
+    requests = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        if "tools" in body:
+            return grounded_reply('{"category": "entertainment", "confidence": 85}')
+        return gemini_reply({"category": "education", "confidence": first})
+
+    log = []
+    activity = SimpleNamespace(
+        id=1,
+        app_name=ITEM.app_name,
+        package_name=ITEM.package_name,
+        title=ITEM.title,
+        creator=ITEM.creator,
+        subtitle=None,
+        artwork_sha256=None,
+    )
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    assert await mc._classify_row(
+        lambda: FakeSession(log),
+        client,
+        "key",
+        "gemini-3.5-flash-lite",
+        mc.Pacer(60_000),
+        activity,
+        None,
+        mc.SearchConfig("gemini-2.5-flash-lite", 60, 400),
+        mc.SearchBudget(),
+    )
+    assert len(requests) == (2 if searched else 1)
+    update = log[-1]
+    assert (update["category"], update["category_confidence"]) == stored

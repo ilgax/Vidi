@@ -176,6 +176,15 @@ SPECS: dict[str, Spec] = {
     "MEDIA_CATEGORY_RPM": Spec(
         "media", "integer", _number(int, 1, 1000), 10, ("admin",)
     ),
+    "MEDIA_CATEGORY_SEARCH_MODEL": Spec(
+        "media", "text", _model_id, "gemini-2.5-flash-lite", ("admin",)
+    ),
+    "MEDIA_CATEGORY_SEARCH_BELOW": Spec(
+        "media", "integer", _number(int, 0, 100), 60, ("admin",)
+    ),
+    "MEDIA_CATEGORY_SEARCHES_PER_DAY": Spec(
+        "media", "integer", _number(int, 1, 100000), 400, ("admin",)
+    ),
     "ACCESS_TOKEN_EXPIRE_MINUTES": Spec(
         "access", "integer", _number(int, 10080, 43200), 10080, ("admin",)
     ),
@@ -242,6 +251,9 @@ SPECS: dict[str, Spec] = {
 _ADMIN_ENV = {
     "MEDIA_CATEGORY_MODEL",
     "MEDIA_CATEGORY_RPM",
+    "MEDIA_CATEGORY_SEARCH_MODEL",
+    "MEDIA_CATEGORY_SEARCH_BELOW",
+    "MEDIA_CATEGORY_SEARCHES_PER_DAY",
     "ACCESS_TOKEN_EXPIRE_MINUTES",
     "RP_NAME",
     "ANDROID_PACKAGE_NAME",

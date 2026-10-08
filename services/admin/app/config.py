@@ -71,6 +71,12 @@ class Settings(BaseSettings):
     # Requests per minute sent to Gemini; keep under the key's free-tier limit
     # (AI Studio > Rate limits). Requests are sent one at a time.
     MEDIA_CATEGORY_RPM: int = Field(default=10, ge=1)
+    # Answers less sure than SEARCH_BELOW percent are asked again of a model
+    # with Google Search grounding (free on Gemini 2.5 Flash-Lite, 500/day
+    # shared with 2.5 Flash). SEARCH_BELOW=0 turns searching off.
+    MEDIA_CATEGORY_SEARCH_MODEL: str = "gemini-2.5-flash-lite"
+    MEDIA_CATEGORY_SEARCH_BELOW: int = Field(default=60, ge=0, le=100)
+    MEDIA_CATEGORY_SEARCHES_PER_DAY: int = Field(default=400, ge=1)
 
     # WebAuthn / Passkey settings
     # RP_ID must match the domain the dashboard is served from (no port, no protocol)

@@ -6,7 +6,8 @@ music and every other app other, without a model call. A background job sends
 each new YouTube item's title, creator and thumbnail to the configured
 Gemini model once, stores the category and confidence on the row, and caches
 the result under a hash of the input so repeated plays are not re-classified.
-The cache never stores titles.
+The cache never stores titles. When the model is unsure, the same input is
+asked again of a model with Google Search grounding, within a daily budget.
 """
 
 import asyncio
@@ -16,7 +17,8 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 from sqlalchemy import and_, case, delete, or_, select, update
@@ -41,6 +43,8 @@ BATCH_SIZE = 20
 # After a 429 (per-minute or daily quota) pause the model step for a while.
 RATE_LIMIT_BACKOFF = timedelta(minutes=10)
 MAX_ATTEMPTS = 3
+# Gemini daily quotas reset at midnight Pacific time.
+QUOTA_TIMEZONE = ZoneInfo("America/Los_Angeles")
 CACHE_RETENTION = timedelta(days=30)
 
 # Packages whose media is sent to the model; everything else is tagged by app.
@@ -75,6 +79,11 @@ creator, the subject and the thumbnail. A channel name alone does not decide \
 the category: when the title and thumbnail clearly show a different kind of \
 content (for example a TV series episode posted by a math channel), go by the \
 title and thumbnail and lower the confidence."""
+
+SEARCH_INSTRUCTION = """\
+Search Google for this video (by its title and creator) to learn what it \
+really is before you decide. Reply with only a JSON object such as \
+{"category": "entertainment", "confidence": 80} and nothing else."""
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
@@ -123,7 +132,45 @@ def input_key(item: MediaItem, model: str, with_artwork: bool) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def build_request(item: MediaItem, thumbnail: Thumbnail | None) -> dict:
+@dataclass(frozen=True)
+class SearchConfig:
+    """Second opinion with Google Search for answers below `below` percent."""
+
+    model: str
+    below: int
+    per_day: int
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.model) and self.below > 0
+
+
+class SearchBudget:
+    """Counts grounded requests per quota day and pauses after a 429."""
+
+    def __init__(self) -> None:
+        self._day: date | None = None
+        self._used = 0
+        self._paused_until: datetime | None = None
+
+    def take(self, per_day: int, now: datetime) -> bool:
+        if self._paused_until is not None and now < self._paused_until:
+            return False
+        day = now.astimezone(QUOTA_TIMEZONE).date()
+        if day != self._day:
+            self._day, self._used = day, 0
+        if self._used >= per_day:
+            return False
+        self._used += 1
+        return True
+
+    def pause(self, now: datetime) -> None:
+        self._paused_until = now + RATE_LIMIT_BACKOFF
+
+
+def build_request(
+    item: MediaItem, thumbnail: Thumbnail | None, search: bool = False
+) -> dict:
     metadata = json.dumps(
         {
             "app": item.app_name,
@@ -145,18 +192,30 @@ def build_request(item: MediaItem, thumbnail: Thumbnail | None) -> dict:
             }
         )
     note = " The image is the media's thumbnail or cover art." if thumbnail else ""
+    if search:
+        note += "\n" + SEARCH_INSTRUCTION
     parts.append({"text": f"<media>{metadata}</media>\nCategorize this media.{note}"})
-    return {
+    request = {
         "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"role": "user", "parts": parts}],
-        "generation_config": {
+    }
+    if search:
+        # Gemini 2.5 cannot combine tools with a response schema, so the
+        # grounded answer is plain text holding the JSON object.
+        request["tools"] = [{"google_search": {}}]
+    else:
+        request["generation_config"] = {
             "response_mime_type": "application/json",
             "response_schema": OUTPUT_SCHEMA,
-        },
-    }
+        }
+    return request
 
 
 def parse_result(text: str) -> tuple[str, int] | None:
+    # A grounded answer can wrap the object in a code fence or a sentence.
+    start, end = text.find("{"), text.rfind("}")
+    if start != -1 and end > start:
+        text = text[start : end + 1]
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
@@ -206,12 +265,13 @@ async def classify(
     model: str,
     item: MediaItem,
     thumbnail: Thumbnail | None,
+    search: bool = False,
 ) -> tuple[str, int] | None:
     try:
         response = await client.post(
             GEMINI_URL.format(model=model),
             headers={"x-goog-api-key": api_key},
-            json=build_request(item, thumbnail),
+            json=build_request(item, thumbnail, search),
         )
     except httpx.HTTPError as error:
         raise ClassifierError(
@@ -290,6 +350,8 @@ async def _classify_row(
     pacer: Pacer,
     activity: MediaActivity,
     thumbnail: Thumbnail | None,
+    search: SearchConfig | None = None,
+    budget: SearchBudget | None = None,
 ) -> bool:
     """Categorize one row; returns whether it now has a category.
 
@@ -317,6 +379,17 @@ async def _classify_row(
         except ClassifierError as error:
             logger.warning("Media category request failed: %s", error)
             retryable = error.retryable
+        if (
+            result is not None
+            and search is not None
+            and budget is not None
+            and search.enabled
+            and result[1] < search.below
+            and budget.take(search.per_day, datetime.now(UTC))
+        ):
+            result = await _search(
+                client, api_key, search.model, pacer, budget, item, thumbnail
+            ) or result
     async with session_factory() as session:
         if result is not None:
             if cached is None:
@@ -345,6 +418,28 @@ async def _classify_row(
     return result is not None
 
 
+async def _search(
+    client: httpx.AsyncClient,
+    api_key: str,
+    model: str,
+    pacer: Pacer,
+    budget: SearchBudget,
+    item: MediaItem,
+    thumbnail: Thumbnail | None,
+) -> tuple[str, int] | None:
+    """Ask again with Google Search; None keeps the first answer."""
+    await pacer.wait()
+    try:
+        return await classify(client, api_key, model, item, thumbnail, search=True)
+    except RateLimited:
+        # The search quota is separate; the first answer still stands.
+        logger.warning("Gemini search quota reached; pausing media searches")
+        budget.pause(datetime.now(UTC))
+    except ClassifierError as error:
+        logger.warning("Media category search failed: %s", error)
+    return None
+
+
 async def run_once(
     session_factory: async_sessionmaker[AsyncSession],
     client: httpx.AsyncClient | None,
@@ -352,6 +447,8 @@ async def run_once(
     model: str,
     pacer: Pacer,
     now: datetime | None = None,
+    search: SearchConfig | None = None,
+    budget: SearchBudget | None = None,
 ) -> int:
     """Tag by app, then classify one batch of YouTube rows when a model is set.
 
@@ -374,7 +471,15 @@ async def run_once(
     for activity, body, mime_type in rows:
         thumbnail = Thumbnail(body, mime_type) if body is not None else None
         categorized += await _classify_row(
-            session_factory, client, api_key, model, pacer, activity, thumbnail
+            session_factory,
+            client,
+            api_key,
+            model,
+            pacer,
+            activity,
+            thumbnail,
+            search,
+            budget,
         )
     return categorized
 
@@ -383,14 +488,16 @@ async def run_forever(
     session_factory: async_sessionmaker[AsyncSession],
     api_key: str,
     current: Callable[[], tuple[str, int]],
+    search_config: Callable[[], SearchConfig] | None = None,
 ) -> None:
     """Run passes forever; current() gives the model and requests per minute.
 
-    Both are read before every pass, so a dashboard change applies to the
-    next pass without a restart.
+    Both, and search_config(), are read before every pass, so a dashboard
+    change applies to the next pass without a restart.
     """
     client = httpx.AsyncClient(timeout=60.0) if api_key else None
     pacer = Pacer(current()[1])
+    budget = SearchBudget()
     announced: str | None = None
     try:
         while True:
@@ -402,8 +509,15 @@ async def run_forever(
                 logger.info("Media categories running (%s)", state)
                 announced = state
             try:
+                search = search_config() if search_config else None
                 categorized = await run_once(
-                    session_factory, active, api_key, model, pacer
+                    session_factory,
+                    active,
+                    api_key,
+                    model,
+                    pacer,
+                    search=search,
+                    budget=budget,
                 )
             except RateLimited:
                 logger.warning("Gemini quota reached; pausing media categories")

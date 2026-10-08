@@ -36,6 +36,9 @@ const GROUPS: Record<string, Copy> = {
 const LABELS: Record<string, Copy> = {
   MEDIA_CATEGORY_MODEL: ['Gemini model', 'Gemini modeli'],
   MEDIA_CATEGORY_RPM: ['Gemini requests per minute', 'Dakika başına Gemini isteği'],
+  MEDIA_CATEGORY_SEARCH_MODEL: ['Gemini model for Google Search', 'Google Arama için Gemini modeli'],
+  MEDIA_CATEGORY_SEARCH_BELOW: ['Search when less sure than (%)', 'Şundan az eminse ara (%)'],
+  MEDIA_CATEGORY_SEARCHES_PER_DAY: ['Google Searches per day', 'Günlük Google Arama sayısı'],
   ACCESS_TOKEN_EXPIRE_MINUTES: ['Session length in minutes', 'Oturum süresi (dakika)'],
   RP_NAME: ['Passkey display name', 'Geçiş anahtarı görünen adı'],
   ANDROID_PACKAGE_NAME: ['Android application id', 'Android uygulama kimliği'],
@@ -62,6 +65,9 @@ const LABELS: Record<string, Copy> = {
 const HELP: Record<string, Copy> = {
   MEDIA_CATEGORY_MODEL: ['Empty turns YouTube categorization off. GEMINI_API_KEY stays in .env.', 'Boş bırakılırsa YouTube kategorilendirme kapanır. GEMINI_API_KEY .env içinde kalır.'],
   MEDIA_CATEGORY_RPM: ['Keep under the key’s free-tier limit in AI Studio.', 'Anahtarın AI Studio ücretsiz katman sınırının altında tutun.'],
+  MEDIA_CATEGORY_SEARCH_MODEL: ['Uncertain videos are asked again with Google Search. Free only on Gemini 2.5 models; empty turns it off.', 'Emin olunamayan videolar Google Arama ile yeniden sorulur. Yalnızca Gemini 2.5 modellerinde ücretsizdir; boş bırakılırsa kapanır.'],
+  MEDIA_CATEGORY_SEARCH_BELOW: ['0 turns searching off.', '0 aramayı kapatır.'],
+  MEDIA_CATEGORY_SEARCHES_PER_DAY: ['The free tier allows 500 a day, shared by Gemini 2.5 Flash and Flash-Lite.', 'Ücretsiz katman günde 500’e izin verir; Gemini 2.5 Flash ve Flash-Lite ortak kullanır.'],
   ACCESS_TOKEN_EXPIRE_MINUTES: ['7 to 30 days (10080 to 43200). Applies to new or refreshed sessions.', '7–30 gün (10080–43200). Yeni veya yenilenen oturumlara uygulanır.'],
   ANDROID_PLAY_APP_SIGNING_CERT_SHA256: ['From Play Console app signing, not the upload key. Update this after a Play key rotation.', 'Yükleme anahtarı değil, Play Console uygulama imzalama anahtarı. Play anahtarı değişince güncelleyin.'],
   IOS_DNS_V2_ENABLED: ['Turn on only after the DNS v2 host has DNS records and a certificate.', 'Yalnızca DNS v2 sunucusunun DNS kayıtları ve sertifikası hazır olduğunda açın.'],

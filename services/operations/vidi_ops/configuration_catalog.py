@@ -354,6 +354,9 @@ add(
 add("GEMINI_API_KEY", "secret", "media", "admin", "provider_replace")
 add("MEDIA_CATEGORY_MODEL", "identifier", "media", "admin")
 add("MEDIA_CATEGORY_RPM", "integer", "media", "admin")
+add("MEDIA_CATEGORY_SEARCH_MODEL", "identifier", "media", "admin")
+add("MEDIA_CATEGORY_SEARCH_BELOW", "integer", "media", "admin")
+add("MEDIA_CATEGORY_SEARCHES_PER_DAY", "integer", "media", "admin")
 
 
 DEFAULTS = {

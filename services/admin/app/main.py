@@ -228,7 +228,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception:  # noqa: BLE001 -- .env values still apply without the DB row.
         logger.warning("Saved server settings unavailable; using .env values")
     _apply_saved_sentry_settings()
-    from app.services.media_categories import run_forever
+    from app.services.media_categories import SearchConfig, run_forever
 
     tasks = [
         asyncio.create_task(runtime_settings.refresh_forever(async_session_factory)),
@@ -239,6 +239,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 lambda: (
                     runtime_settings.get("MEDIA_CATEGORY_MODEL"),
                     runtime_settings.get("MEDIA_CATEGORY_RPM"),
+                ),
+                lambda: SearchConfig(
+                    runtime_settings.get("MEDIA_CATEGORY_SEARCH_MODEL"),
+                    runtime_settings.get("MEDIA_CATEGORY_SEARCH_BELOW"),
+                    runtime_settings.get("MEDIA_CATEGORY_SEARCHES_PER_DAY"),
                 ),
             )
         ),
