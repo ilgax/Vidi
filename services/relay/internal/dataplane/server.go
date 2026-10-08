@@ -46,23 +46,23 @@ func DefaultConfig() Config {
 }
 
 type Server struct {
-	config                                                 Config
-	auth                                                   Authenticator
-	policy                                                 Policy
-	tracker                                                *activity.Tracker
-	template                                               *uritemplate.Template
-	server                                                 *http3.Server
-	proxy                                                  masque.Proxy
-	mu                                                     sync.Mutex
-	devices                                                map[uuid.UUID]int
-	active                                                 int
-	closing                                                bool
-	cancel                                                 context.CancelFunc
-	ctx                                                    context.Context
-	Accepted, Denied, Rejected, UploadBytes, DownloadBytes atomic.Uint64
-	DatagramDrops                                          atomic.Uint64
-	sessions                                               atomic.Int64
-	serving                                                atomic.Bool
+	config                                                              Config
+	auth                                                                Authenticator
+	policy                                                              Policy
+	tracker                                                             *activity.Tracker
+	template                                                            *uritemplate.Template
+	server                                                              *http3.Server
+	proxy                                                               masque.Proxy
+	mu                                                                  sync.Mutex
+	devices                                                             map[uuid.UUID]int
+	active                                                              int
+	closing                                                             bool
+	cancel                                                              context.CancelFunc
+	ctx                                                                 context.Context
+	Accepted, Denied, Rejected, Unreachable, UploadBytes, DownloadBytes atomic.Uint64
+	DatagramDrops                                                       atomic.Uint64
+	sessions                                                            atomic.Int64
+	serving                                                             atomic.Bool
 }
 
 func New(config Config, auth Authenticator, policy Policy, tracker *activity.Tracker) (*Server, error) {
@@ -231,6 +231,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if ipErr != nil {
 		addresses, err = net.DefaultResolver.LookupNetIP(resolveCtx, "ip", host)
 		if err != nil {
+			// A broken container resolver fails every hostname while IP-only
+			// traffic keeps working; keep that visible in logs and metrics.
+			s.diagnostic(identity.Device, "relay.destination_unreachable", "resolve", s.Unreachable.Add(1))
 			w.WriteHeader(502)
 			return
 		}
@@ -248,6 +251,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if remote == nil {
+		s.diagnostic(identity.Device, "relay.destination_unreachable", "dial", s.Unreachable.Add(1))
 		w.WriteHeader(502)
 		return
 	}
@@ -457,7 +461,7 @@ func (s *Server) Metrics() string {
 	if auth, ok := s.auth.(*MTLSAuthenticator); ok {
 		authorization = fmt.Sprintf("vidi_relay_authorized_devices %d\n", auth.AuthorizedDevices())
 	}
-	return authorization + fmt.Sprintf("vidi_relay_ready %d\nvidi_relay_active_flows %d\nvidi_relay_accepted_total %d\nvidi_relay_denied_total %d\nvidi_relay_auth_rejected_total %d\nvidi_relay_uploaded_bytes_total %d\nvidi_relay_downloaded_bytes_total %d\nvidi_relay_telemetry_dropped_total %d\nvidi_relay_policy_degraded %d\nvidi_relay_udp_dropped_total %d\n", boolInt(s.Ready()), s.Active(), s.Accepted.Load(), s.Denied.Load(), s.Rejected.Load(), s.UploadBytes.Load(), s.DownloadBytes.Load(), s.tracker.Dropped.Load(), boolInt(s.policy.State() != "healthy"), s.DatagramDrops.Load())
+	return authorization + fmt.Sprintf("vidi_relay_ready %d\nvidi_relay_active_flows %d\nvidi_relay_accepted_total %d\nvidi_relay_denied_total %d\nvidi_relay_auth_rejected_total %d\nvidi_relay_destination_unreachable_total %d\nvidi_relay_uploaded_bytes_total %d\nvidi_relay_downloaded_bytes_total %d\nvidi_relay_telemetry_dropped_total %d\nvidi_relay_policy_degraded %d\nvidi_relay_udp_dropped_total %d\n", boolInt(s.Ready()), s.Active(), s.Accepted.Load(), s.Denied.Load(), s.Rejected.Load(), s.Unreachable.Load(), s.UploadBytes.Load(), s.DownloadBytes.Load(), s.tracker.Dropped.Load(), boolInt(s.policy.State() != "healthy"), s.DatagramDrops.Load())
 }
 func boolInt(value bool) int {
 	if value {
