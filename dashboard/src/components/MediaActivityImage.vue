@@ -1,6 +1,6 @@
 <template>
-  <span class="flex shrink-0 items-center justify-center overflow-hidden rounded-md border border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400" :class="small ? 'h-5 w-5' : 'mt-0.5 h-12 w-12'" aria-hidden="true">
-    <img v-if="url" :src="url" alt="" class="h-full w-full rounded-md" :class="isArtwork ? 'object-cover' : 'object-contain p-0.5'" @error="imageFailed" />
+  <span class="flex shrink-0 items-center justify-center overflow-hidden rounded-md border border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400" :class="small ? 'h-5 w-5' : wide ? 'aspect-video w-full sm:mt-0.5 sm:w-64' : 'mt-0.5 h-12 w-12'" aria-hidden="true">
+    <img v-if="url" :src="url" alt="" class="rounded-md" :class="isArtwork ? 'h-full w-full object-cover' : wide ? 'h-12 w-12 object-contain p-0.5' : 'h-full w-full object-contain p-0.5'" @error="imageFailed" />
     <svg v-else xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="M9 18V6l10-2v12" />
       <circle cx="6.5" cy="18" r="2.5" stroke-width="1.6" />
@@ -13,7 +13,7 @@
 import {onBeforeUnmount, ref, watch} from 'vue'
 import {acquireMediaAsset, mediaAssetContext, MEDIA_ASSET_CONTEXT_EVENT} from '../mediaAssets'
 
-const props = defineProps<{deviceId?: string | null; artworkSha256?: string | null; appIconSha256?: string | null; small?: boolean}>()
+const props = defineProps<{deviceId?: string | null; artworkSha256?: string | null; appIconSha256?: string | null; small?: boolean; wide?: boolean}>()
 const context = ref(mediaAssetContext())
 const url = ref<string | null>(null)
 const isArtwork = ref(false)

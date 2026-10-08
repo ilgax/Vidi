@@ -19,6 +19,10 @@ import (
 
 const mediaAssetBodyLimit = 256 * 1024
 
+// Artwork is at most 480x480 (480x270 for a 16:9 video thumbnail); app icons
+// and older app versions send at most 160x160.
+const mediaAssetMaxSide = 480
+
 var mediaAssetHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var errMediaAssetUnreferenced = errors.New("media asset not yet referenced")
 
@@ -44,7 +48,7 @@ func validateMediaAsset(body []byte, hash, mime string) (image.Config, error) {
 		return image.Config{}, invalid
 	}
 	config, err := decodeConfig(bytes.NewReader(body))
-	if err != nil || config.Width < 1 || config.Height < 1 || config.Width > 160 || config.Height > 160 {
+	if err != nil || config.Width < 1 || config.Height < 1 || config.Width > mediaAssetMaxSide || config.Height > mediaAssetMaxSide {
 		return image.Config{}, invalid
 	}
 	if _, err = decode(bytes.NewReader(body)); err != nil {

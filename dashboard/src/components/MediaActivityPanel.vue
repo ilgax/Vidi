@@ -37,8 +37,9 @@
       </div>
 
       <ul v-if="activities.length" class="divide-y divide-slate-100 dark:divide-slate-800">
-        <li v-for="activity in visibleActivities" :key="activity.id" class="media-entry flex gap-3 py-3 first:pt-0 last:pb-0">
-          <MediaActivityImage :device-id="activity.device_id" :artwork-sha256="activity.artwork_sha256" :app-icon-sha256="activity.app_icon_sha256" />
+        <li v-for="activity in visibleActivities" :key="activity.id" class="media-entry flex gap-3 py-3 first:pt-0 last:pb-0" :class="activity.artwork_sha256 ? 'flex-col sm:flex-row' : ''">
+          <!-- Artwork (dev only) is shown at video-thumbnail size: full width on phones, beside the details on larger screens. -->
+          <MediaActivityImage :device-id="activity.device_id" :artwork-sha256="activity.artwork_sha256" :app-icon-sha256="activity.app_icon_sha256" :wide="!!activity.artwork_sha256" />
           <div class="min-w-0 flex-1">
             <p class="truncate text-xs text-slate-500 dark:text-slate-400" :title="formatAbsolute(activity.last_ended_at)">
               {{ $t('media_activity.entry_range', { range: rangeLabel(activity), app: activity.app_name || activity.package_name }) }}

@@ -13,7 +13,7 @@ internal class MediaArtworkProcessor(private val context: Context) {
     fun artwork(metadata: MediaMetadata?): NormalizedMediaAsset? {
         if (metadata == null) return null
         for (key in BITMAP_KEYS) {
-            safely { metadata.getBitmap(key)?.let(::normalize) }?.let { return it }
+            safely { metadata.getBitmap(key)?.let { normalize(it, ARTWORK_MAX_SIDE) } }?.let { return it }
         }
         for (key in URI_KEYS) {
             safely {
@@ -48,10 +48,10 @@ internal class MediaArtworkProcessor(private val context: Context) {
         if (!reasonableBounds(bounds.outWidth, bounds.outHeight)) return null
         val options = BitmapFactory.Options().apply {
             inSampleSize = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / inSampleSize > 320) inSampleSize *= 2
+            while (maxOf(bounds.outWidth, bounds.outHeight) / inSampleSize > ARTWORK_MAX_SIDE * 2) inSampleSize *= 2
         }
         val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) } ?: return null
-        return try { normalize(bitmap) } finally { bitmap.recycle() }
+        return try { normalize(bitmap, ARTWORK_MAX_SIDE) } finally { bitmap.recycle() }
     }
 
     companion object {
@@ -60,17 +60,21 @@ internal class MediaArtworkProcessor(private val context: Context) {
         private val iconCache = mutableMapOf<String, NormalizedMediaAsset?>()
         fun localScheme(scheme: String?) = scheme in setOf("content", "android.resource", "file")
         fun reasonableBounds(width: Int, height: Int) = width in 1..8192 && height in 1..8192 && width.toLong() * height <= 16_777_216
-        fun dimensions(width: Int, height: Int): Pair<Int, Int> {
-            val scale = minOf(1.0, 160.0 / width, 160.0 / height)
+        // Icons stay small; artwork is large enough to show like a YouTube
+        // thumbnail on the dev dashboard (480x270 for 16:9).
+        const val ICON_MAX_SIDE = 160
+        const val ARTWORK_MAX_SIDE = 480
+        fun dimensions(width: Int, height: Int, maxSide: Int = ICON_MAX_SIDE): Pair<Int, Int> {
+            val scale = minOf(1.0, maxSide.toDouble() / width, maxSide.toDouble() / height)
             return maxOf(1, (width * scale).toInt()) to maxOf(1, (height * scale).toInt())
         }
         private fun <T> safely(block: () -> T?): T? = try { block() } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
 
-        fun normalize(source: Bitmap): NormalizedMediaAsset? = safely {
+        fun normalize(source: Bitmap, maxSide: Int = ICON_MAX_SIDE): NormalizedMediaAsset? = safely {
             if (source.isRecycled || source.width < 1 || source.height < 1) return@safely null
-            val (width, height) = dimensions(source.width, source.height)
+            val (width, height) = dimensions(source.width, source.height, maxSide)
             // Scale before making a software copy, including hardware bitmaps;
-            // the copy used for pixel inspection is always at most 160x160.
+            // the copy used for pixel inspection is always at most maxSide square.
             val scaled = Bitmap.createScaledBitmap(source, width, height, true)
             var bitmap = try {
                 scaled.copy(Bitmap.Config.ARGB_8888, false) ?: return@safely null

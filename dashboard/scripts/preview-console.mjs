@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { deflateSync } from 'node:zlib'
 import { blackboxPreview } from './preview-blackbox.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -51,6 +52,22 @@ const schedules = [{ id: 'schedule-1', student_id: 'student-1', days_of_week: [1
 const vpnRequests = {}
 const branding = { home_image_url: null, lock_image_url: null, app_block_image_url: null, launcher_icon: null }
 const brandingImages = {}
+
+// A 480x270 gradient PNG standing in for a phone-uploaded video thumbnail.
+function previewThumbnail(seed) {
+  const width = 480, height = 270
+  const rows = Buffer.alloc((width * 3 + 1) * height)
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const at = y * (width * 3 + 1) + 1 + x * 3
+    rows[at] = (x / 2 + seed * 70) % 256; rows[at + 1] = (y + seed * 40) % 256; rows[at + 2] = 160
+  }
+  const crcTable = Array.from({length: 256}, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 })
+  const crc = buf => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0 }
+  const chunk = (type, data) => { const head = Buffer.alloc(8); head.writeUInt32BE(data.length); head.write(type, 4); const tail = Buffer.alloc(4); tail.writeUInt32BE(crc(Buffer.concat([head.subarray(4), data]))); return Buffer.concat([head, data, tail]) }
+  const header = Buffer.alloc(13); header.writeUInt32BE(width); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
+}
+const previewThumbnails = [0, 1, 2].map(previewThumbnail)
 
 function dnsStats(window) {
   const days = window === '7d' || window === '30d'
@@ -209,6 +226,12 @@ async function api(req, res) {
     if (kind === 'blocks') items = items.filter(i => i.type === 'blocked')
     return send({items, next_cursor: null})
   }
+  const asset = path.match(/^\/teacher\/media-assets\/[^/]+\/([0-9a-f])\1{63}$/)
+  if (asset && dev && '123'.includes(asset[1])) {
+    res.writeHead(200, {'Content-Type': 'image/png', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+    res.end(previewThumbnails[Number(asset[1]) - 1])
+    return
+  }
   if (path === '/teacher/media-activities') {
     const device = devices.find(d => d.id === url.searchParams.get('device_id')) || devices[0]
     const media = [
@@ -216,7 +239,9 @@ async function api(req, res) {
       ['com.spotify.music', 'Spotify', 'music', null, 18], ['com.google.android.youtube', 'YouTube', 'social', 42, 9],
       ['com.android.chrome', 'Chrome', 'other', null, 4],
     ].map(([package_name, app_name, category, category_confidence, minutes], i) => ({
-      id: `media-${i}`, client_activity_id: `media-client-${i}`, device_id: device.id, package_name, app_name, title: null, creator: null, subtitle: null,
+      id: `media-${i}`, client_activity_id: `media-client-${i}`, device_id: device.id, package_name, app_name, subtitle: null,
+      // Titles and artwork reach only the dev account.
+      ...(dev && app_name === 'YouTube' ? {title: ['Minecraft hardcore day 100', 'Why the Roman Empire fell, explained', 'Trying the viral 24 hour challenge'][Math.min(i, 2)], creator: ['SomeGamer', 'History Explained', 'Vlog Channel'][Math.min(i, 2)], artwork_sha256: String(Math.min(i, 2) + 1).repeat(64)} : {title: null, creator: null}),
       category, category_confidence, media_duration_ms: null, first_started_at: ago(10 + i * 50 + minutes), last_ended_at: ago(10 + i * 50), observed_playing_ms: minutes * 60_000, playing_ms: minutes * 60_000,
     }))
     const apps = ['YouTube', 'Spotify', 'Chrome', 'Vivaldi'].map((app_name, i) => ({package_name: ['com.google.android.youtube', 'com.spotify.music', 'com.android.chrome', 'com.vivaldi.browser'][i], app_name, playing_ms: [1853, 444, 63, 7][i] * 60_000}))

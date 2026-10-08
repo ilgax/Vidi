@@ -34,13 +34,13 @@ class MediaArtworkProcessorTest {
             .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, album)
             .putString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI, "https://must-never-fetch.invalid/image")
             .build()
-        assertEquals(MediaArtworkProcessor.normalize(display)!!.sha256, processor.artwork(metadata)!!.sha256)
+        assertEquals(MediaArtworkProcessor.normalize(display, MediaArtworkProcessor.ARTWORK_MAX_SIDE)!!.sha256, processor.artwork(metadata)!!.sha256)
         val withoutDisplay = MediaMetadata.Builder()
             .putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, bitmap(Color.TRANSPARENT))
             .putBitmap(MediaMetadata.METADATA_KEY_ART, art)
             .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, album).build()
-        assertEquals(MediaArtworkProcessor.normalize(art)!!.sha256, processor.artwork(withoutDisplay)!!.sha256)
-        assertEquals(MediaArtworkProcessor.normalize(album)!!.sha256, processor.artwork(
+        assertEquals(MediaArtworkProcessor.normalize(art, MediaArtworkProcessor.ARTWORK_MAX_SIDE)!!.sha256, processor.artwork(withoutDisplay)!!.sha256)
+        assertEquals(MediaArtworkProcessor.normalize(album, MediaArtworkProcessor.ARTWORK_MAX_SIDE)!!.sha256, processor.artwork(
             MediaMetadata.Builder().putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, album).build())!!.sha256)
     }
 
@@ -60,6 +60,17 @@ class MediaArtworkProcessorTest {
                 assertEquals(asset.sha256, MediaArtworkProcessor.normalize(source)!!.sha256)
             }
         }
+    }
+
+    @Test fun `artwork keeps a YouTube sized thumbnail while icons stay small`() {
+        val source = bitmap(Color.RED, 1280, 720)
+        val artwork = MediaArtworkProcessor.normalize(source, MediaArtworkProcessor.ARTWORK_MAX_SIDE)!!
+        val decoded = BitmapFactory.decodeByteArray(artwork.bytes, 0, artwork.bytes.size)
+        assertEquals(480, decoded.width)
+        assertEquals(270, decoded.height)
+        assertTrue(artwork.bytes.size <= 256 * 1024)
+        val icon = MediaArtworkProcessor.normalize(source)!!
+        assertEquals(160, BitmapFactory.decodeByteArray(icon.bytes, 0, icon.bytes.size).width)
     }
 
     @Test fun `HTTP HTTPS and unknown schemes never reach resolver`() {

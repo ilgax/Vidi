@@ -61,7 +61,10 @@ func TestMediaAssetValidation(t *testing.T) {
 					}
 				})
 			}
-			for _, size := range [][2]int{{161, 1}, {1, 161}} {
+			if wide, id := mediaImage(t, mime, 480, 270); func() bool { _, err := validateMediaAsset(wide, id, mime); return err != nil }() {
+				t.Fatal("rejected a 480x270 video thumbnail")
+			}
+			for _, size := range [][2]int{{481, 1}, {1, 481}} {
 				data, id := mediaImage(t, mime, size[0], size[1])
 				if _, err := validateMediaAsset(data, id, mime); err == nil {
 					t.Fatal("accepted large dimensions")
