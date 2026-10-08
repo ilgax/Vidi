@@ -55,6 +55,9 @@ services:
     image: ghcr.io/ilgax/vidi-admin:${VIDI_IMAGE_TAG:-latest}
     build: ./services/admin
     restart: unless-stopped
+    # Fixed public resolvers: a host resolver change (e.g. Tailscale MagicDNS)
+    # must not break outbound name lookups. Service names still resolve via Docker.
+    dns: [1.1.1.1, 9.9.9.9]
     user: "65534:65534"
     security_opt:
       - no-new-privileges:true
@@ -98,6 +101,9 @@ services:
     image: ghcr.io/ilgax/vidi-core:${VIDI_IMAGE_TAG:-latest}
     build: ./services/core
     restart: unless-stopped
+    # Fixed public resolvers: a host resolver change (e.g. Tailscale MagicDNS)
+    # must not break outbound name lookups. Service names still resolve via Docker.
+    dns: [1.1.1.1, 9.9.9.9]
     user: "65534:65534"
     security_opt:
       - no-new-privileges:true
@@ -237,6 +243,9 @@ services:
       context: .
       dockerfile: services/mdm/Dockerfile
     restart: unless-stopped
+    # Fixed public resolvers: a host resolver change (e.g. Tailscale MagicDNS)
+    # must not break outbound name lookups. Service names still resolve via Docker.
+    dns: [1.1.1.1, 9.9.9.9]
     user: "65534:65534"
     security_opt:
       - no-new-privileges:true
@@ -403,6 +412,9 @@ services:
       context: .
       dockerfile: services/relay/Dockerfile
     restart: unless-stopped
+    # Fixed public resolvers: a host resolver change (e.g. Tailscale MagicDNS)
+    # must not break outbound name lookups. Service names still resolve via Docker.
+    dns: [1.1.1.1, 9.9.9.9]
     user: "65532:65532"
     read_only: true
     security_opt:
