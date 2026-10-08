@@ -294,6 +294,37 @@ class MediaActivityStateMachineTest {
     }
 
     @Test
+    fun `new title never inherits the previous item's creator`() {
+        val machine = newMachine()
+        val youtube = "com.google.android.youtube"
+        machine.play(
+            "s1",
+            youtube,
+            "Limit lesson",
+            metadata = MediaMetadataFields(title = "Limit lesson", creator = "Math channel", subtitle = "Ep 1", durationMs = 600_000L),
+        )
+        timeline.advance(12_000)
+        // YouTube can publish the next video's title before its channel.
+        machine.onMetadataChanged("s1", MediaMetadataFields(title = "Drama episode 17"), timeline.elapsed, timeline.wall)
+        timeline.advance(12_000)
+        val drama = machine.activities().single { it.title == "Drama episode 17" }
+        assertEquals(null, drama.creator)
+        assertEquals(null, drama.subtitle)
+        assertEquals(null, drama.media_duration_ms)
+
+        machine.onMetadataChanged(
+            "s1",
+            MediaMetadataFields(title = "Drama episode 17", creator = "TV channel"),
+            timeline.elapsed,
+            timeline.wall,
+        )
+        machine.close("s1")
+
+        assertEquals("TV channel", machine.activities().single { it.title == "Drama episode 17" }.creator)
+        assertEquals("Math channel", machine.activities().single { it.title == "Limit lesson" }.creator)
+    }
+
+    @Test
     fun `17 multiple simultaneous sessions are independently retained`() {
         val machine = newMachine()
         machine.play("s1", "com.spotify.music", "Usseewa")

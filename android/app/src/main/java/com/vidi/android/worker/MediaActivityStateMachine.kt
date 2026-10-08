@@ -270,7 +270,13 @@ class MediaActivityStateMachine(
         val session = sessions[sessionKey] ?: return
         val incomingTitle = metadata.title
         if (incomingTitle != null && session.title != null && incomingTitle != session.title) {
+            // A new item: drop the previous item's details so they are never
+            // attributed to it. Each update is a full snapshot, so a missing
+            // creator here means this item has none yet, not "unchanged".
             session.artworkSha256 = null
+            session.creator = null
+            session.subtitle = null
+            session.durationMs = null
         }
         if (session.playing &&
             incomingTitle != null &&
