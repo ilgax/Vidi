@@ -40,9 +40,9 @@ class AppUpdatePolicyTest {
     }
 
     @Test
-    fun currentVersionBetweenMinimumAndLatestUsesFlexibleUpdate() {
+    fun currentVersionBetweenMinimumAndLatestIsNotPrompted() {
         assertEquals(
-            UpdateRequirement.FLEXIBLE,
+            UpdateRequirement.NONE,
             decideUpdateRequirement(1025, latestVersionCode = 1026, minimumVersionCode = 1025),
         )
     }
@@ -56,9 +56,9 @@ class AppUpdatePolicyTest {
     }
 
     @Test
-    fun currentVersionEqualToMinimumIsFlexibleWhenLatestIsHigher() {
+    fun currentVersionEqualToMinimumIsNotPromptedWhenLatestIsHigher() {
         assertEquals(
-            UpdateRequirement.FLEXIBLE,
+            UpdateRequirement.NONE,
             decideUpdateRequirement(1025, latestVersionCode = 1027, minimumVersionCode = 1025),
         )
     }

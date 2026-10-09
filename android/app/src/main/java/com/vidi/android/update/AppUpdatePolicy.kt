@@ -118,10 +118,12 @@ fun decideUpdateRequirement(
 
     val latest = latestVersionCode!!
     val minimum = minimumVersionCode!!
+    // Builds at or above the minimum are left alone, even when a newer
+    // release exists; only builds below the minimum are asked to update.
     return when {
         currentVersionCode >= latest -> UpdateRequirement.NONE
         currentVersionCode < minimum -> UpdateRequirement.IMMEDIATE
-        else -> UpdateRequirement.FLEXIBLE
+        else -> UpdateRequirement.NONE
     }
 }
 

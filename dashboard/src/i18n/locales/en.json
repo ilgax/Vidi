@@ -1332,9 +1332,9 @@
     },
     "summary": {
       "no_latest": "A minimum above 0 cannot be selected until a healthy production Android release is recorded.",
-      "minimum_disabled": "{latest} is current. Versions below it may update flexibly; mandatory minimum-version enforcement is disabled.",
+      "minimum_disabled": "{latest} is current. No update is required; set a minimum to ask older versions to update.",
       "minimum_is_latest": "{latest} is current. Versions below {minimum} require an immediate update.",
-      "minimum_range": "{latest} is current. {flexible_from}–{flexible_to} may update normally. Versions below {minimum} require an immediate update."
+      "minimum_range": "{latest} is current. {flexible_from}–{flexible_to} are left alone. Versions below {minimum} require an immediate update."
     },
     "validation": {
       "required": "Enter a minimum version code.",

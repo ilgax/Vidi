@@ -21,12 +21,12 @@ func TestClassifyAndroidAppVersion(t *testing.T) {
 	}{
 		{"current", 10609, settings, "current"},
 		{"newer than advertised", 10610, settings, "current"},
-		{"outdated", 10608, settings, "outdated"},
+		{"between minimum and latest", 10608, settings, "current"},
 		{"below minimum", 10606, settings, "required"},
 		{"not reported", 0, settings, "unknown"},
 		{"no policy", 10606, nil, "unknown"},
 		{"no published release", 10606, &androidUpdatePolicySettings{}, "unknown"},
-		{"minimum disabled", 10606, &androidUpdatePolicySettings{LatestVersionCode: &latest}, "outdated"},
+		{"minimum disabled", 10606, &androidUpdatePolicySettings{LatestVersionCode: &latest}, "current"},
 	}
 	for _, tc := range cases {
 		if got := classifyAndroidAppVersion(tc.code, tc.settings); got != tc.want {

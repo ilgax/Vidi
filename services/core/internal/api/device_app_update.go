@@ -14,8 +14,9 @@ type deviceAppUpdate struct {
 	VersionCode       int64   `json:"version_code,omitempty"`
 	LatestRelease     *string `json:"latest_release,omitempty"`
 	LatestVersionCode *int64  `json:"latest_version_code,omitempty"`
-	// current, outdated (below latest), required (below the minimum) or
-	// unknown (no reported version or no published release).
+	// required (below the developer-set minimum), current, or unknown (no
+	// reported version or no published release). Builds between the minimum
+	// and the latest release are deliberately current.
 	Status string `json:"status"`
 	// Build a developer restricted this device to reach; DNS answers only
 	// the update path until then.
@@ -40,9 +41,6 @@ func classifyAndroidAppVersion(versionCode int64, settings *androidUpdatePolicyS
 	if settings.MinimumVersionCode > 0 && versionCode < settings.MinimumVersionCode {
 		return "required"
 	}
-	if versionCode < *settings.LatestVersionCode {
-		return "outdated"
-	}
 	return "current"
 }
 
@@ -66,11 +64,9 @@ func attachAndroidAppUpdate(d *deviceResponse, settings *androidUpdatePolicySett
 	// Builds that predate version reporting check in without one. They are
 	// older than every build that reports, so they must not hide as unknown.
 	if update.VersionCode <= 0 && settings != nil && settings.LatestVersionCode != nil &&
+		settings.MinimumVersionCode > 0 &&
 		(d.ProtectionHealthReportedAt != nil || d.LastManagementCheckin != nil) {
-		update.Status = "outdated"
-		if settings.MinimumVersionCode > 0 {
-			update.Status = "required"
-		}
+		update.Status = "required"
 	}
 	d.AppUpdate = update
 }

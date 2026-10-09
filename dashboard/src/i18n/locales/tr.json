@@ -1332,9 +1332,9 @@
     },
     "summary": {
       "no_latest": "Sağlıklı bir üretim Android sürümü kaydedilene kadar 0'dan büyük bir alt sınır seçilemez.",
-      "minimum_disabled": "{latest} güncel sürümdür. Altındaki sürümler esnek şekilde güncellenebilir; zorunlu alt sürüm denetimi kapalıdır.",
+      "minimum_disabled": "{latest} güncel sürüm. Güncelleme zorunlu değil; eski sürümlerin güncellenmesini istemek için bir minimum belirleyin.",
       "minimum_is_latest": "{latest} güncel sürümdür. {minimum} altındaki sürümler hemen güncellenmelidir.",
-      "minimum_range": "{latest} günceldir. {flexible_from}–{flexible_to} aralığı normal şekilde güncellenebilir. {minimum} altındaki sürümler hemen güncellenmelidir."
+      "minimum_range": "{latest} güncel sürüm. {flexible_from}–{flexible_to} sürümlerine dokunulmaz. {minimum} altındaki sürümler hemen güncellenmelidir."
     },
     "validation": {
       "required": "Bir alt sürüm kodu girin.",
