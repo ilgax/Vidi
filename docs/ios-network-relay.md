@@ -340,6 +340,12 @@ Provisioning (all prerequisites, none of them a rollout gate):
    freshness expiry, policy fail-open and telemetry loss as different incidents.
    Capture Operations `relay` logs through the normal production project. No
    minute-scale device-absence alerts; retain the 6h/18h evidence philosophy.
+   `/upstreamz` (and `vidi_relay_upstream_dns_ok`) reports whether Relay can
+   still resolve public hostnames, probed every 30 seconds; it is not part of
+   readiness because a restart cannot fix the resolver. External uptime
+   monitoring should use `https://<panel>/api/health/students`, which fails
+   when the database, Relay readiness, Relay name resolution or DNS filtering
+   is down.
 
 Deployment accepts the Relay container only when its healthcheck passes both
 `/livez` and `/readyz`; an empty authorized-device snapshot is valid and Relay

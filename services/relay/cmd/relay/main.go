@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"dns/categorydata"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -20,6 +21,7 @@ import (
 	"relay/internal/backend"
 	"relay/internal/dataplane"
 	"relay/internal/policycache"
+	"relay/internal/upstream"
 	"sync"
 	"syscall"
 	"time"
@@ -29,7 +31,7 @@ import (
 	"relay/internal/transport"
 )
 
-func monitor(servers ...*dataplane.Server) http.Handler {
+func monitor(dns *upstream.Checker, servers ...*dataplane.Server) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// No request logger, URL capture, Sentry, or forwarding on this listener.
 		w.Header().Set("Cache-Control", "no-store")
@@ -47,8 +49,18 @@ func monitor(servers ...*dataplane.Server) http.Handler {
 			}
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, transport.Blocker+"\n")
+		case "/upstreamz":
+			// Separate from readiness: restarting Relay cannot fix the resolver.
+			if dns != nil && dns.Healthy() {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
 		case "/metrics":
 			w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+			if dns != nil {
+				_, _ = fmt.Fprintf(w, "vidi_relay_upstream_dns_ok %d\nvidi_relay_upstream_dns_failures_total %d\n", boolInt(dns.Healthy()), dns.Failures.Load())
+			}
 			if len(servers) > 0 {
 				_, _ = io.WriteString(w, servers[0].Metrics())
 				return
@@ -96,7 +108,9 @@ func main() {
 		os.Exit(1)
 	}
 	defer stop()
-	server := &http.Server{Addr: ":8090", Handler: monitor(relay), ReadHeaderTimeout: 5 * time.Second,
+	dns := upstream.New(net.DefaultResolver)
+	go dns.Run(ctx)
+	server := &http.Server{Addr: ":8090", Handler: monitor(dns, relay), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 4096}
 	go func() {
 		<-ctx.Done()
@@ -252,4 +266,11 @@ func productionAuth(ctx context.Context) (*dataplane.MTLSAuthenticator, func(), 
 	done := make(chan struct{})
 	go func() { defer close(done); backend.RunAuthorization(worker, pool, auth) }()
 	return auth, func() { stop(); <-done; pool.Close() }, nil
+}
+
+func boolInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }
