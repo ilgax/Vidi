@@ -424,6 +424,8 @@ services:
     environment:
       # Dedicated least-privilege Relay DB role; never a device credential.
       DATABASE_URL: ${RELAY_DATABASE_URL:-}
+      # Last known good authorization/policy, for restarts while the DB is down.
+      RELAY_STATE_DIRECTORY: /var/lib/vidi-relay
     ports:
       - "${RELAY_PUBLIC_IP:-127.0.0.1}:443:8443/udp"
       - "127.0.0.1:18090:8090/tcp"
@@ -432,6 +434,7 @@ services:
       - ${RELAY_TLS_DIRECTORY:-relay_unconfigured_tls}:/run/relay-tls:ro
       # Public Relay issuing CA trust (ca.pem) only; never the issuer key.
       - ${RELAY_AUTH_DIRECTORY:-relay_unconfigured_auth}:/run/relay-auth:ro
+      - relay_state:/var/lib/vidi-relay
     depends_on:
       postgres:
         condition: service_healthy
@@ -537,3 +540,5 @@ volumes:
     name: vidi-relay-unconfigured-tls
   relay_unconfigured_auth:
     name: vidi-relay-unconfigured-auth
+  relay_state:
+    name: vidi-relay-state

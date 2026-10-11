@@ -21,6 +21,7 @@ import (
 	"relay/internal/backend"
 	"relay/internal/dataplane"
 	"relay/internal/policycache"
+	"relay/internal/statefile"
 	"relay/internal/upstream"
 	"sync"
 	"syscall"
@@ -95,14 +96,17 @@ func main() {
 	log.SetOutput(io.Discard)
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
-	auth, authStop, err := productionAuth(ctx)
+	// Last known good snapshots survive restarts, so a Relay on its own host
+	// can start and keep serving while the main server is down.
+	state := statefile.Open(os.Getenv("RELAY_STATE_DIRECTORY"))
+	auth, authStop, err := productionAuth(ctx, state)
 	if err != nil {
 		// reason carries only fixed, secret-free classification strings.
 		slog.Error("Relay authentication initialization failed", "service", "relay", "event_type", "relay.authentication_unavailable", "reason", err.Error())
 		os.Exit(1)
 	}
 	defer authStop()
-	relay, stop, err := startRelay(ctx, auth)
+	relay, stop, err := startRelay(ctx, auth, state)
 	if err != nil {
 		slog.Error("Relay initialization failed", "service", "relay", "event_type", "relay.start_failed", "reason", err.Error())
 		os.Exit(1)
@@ -139,7 +143,7 @@ func relayTLSFiles(root string) (string, string) {
 // The production adapter verifies dedicated Relay certificates and bounded current-device authorization.
 // The process is always the real dataplane: TLS, the H3/QUIC listener, policy
 // and telemetry workers, and authorization snapshots are required infrastructure.
-func startRelay(ctx context.Context, auth *dataplane.MTLSAuthenticator) (*dataplane.Server, func(), error) {
+func startRelay(ctx context.Context, auth *dataplane.MTLSAuthenticator, state *statefile.Dir) (*dataplane.Server, func(), error) {
 	if auth == nil {
 		return nil, func() {}, errors.New("production mTLS adapter required")
 	}
@@ -151,6 +155,11 @@ func startRelay(ctx context.Context, auth *dataplane.MTLSAuthenticator) (*datapl
 		classifier = index
 	}
 	cache := policycache.New(classifier)
+	if saved, _, err := statefile.Load[policycache.Snapshot](state, "policy"); err == nil {
+		// Serve the saved rules as last known good until the backend answers.
+		cache.Install(saved, time.Now())
+		cache.Failed()
+	}
 	tracker.PolicyState = cache.State
 	config := dataplane.DefaultConfig()
 	certificate, privateKey := relayTLSFiles("/run/relay-tls")
@@ -184,7 +193,7 @@ func startRelay(ctx context.Context, auth *dataplane.MTLSAuthenticator) (*datapl
 		return nil, func() {}, errors.New("relay database unavailable")
 	}
 	workers.Add(2)
-	go func() { defer workers.Done(); backend.RunPolicy(workerCtx, pool, cache) }()
+	go func() { defer workers.Done(); backend.RunPolicy(workerCtx, pool, cache, state) }()
 	go func() { defer workers.Done(); backend.RunTelemetry(workerCtx, pool, tracker) }()
 	workers.Add(1)
 	go func() {
@@ -234,7 +243,7 @@ func startRelay(ctx context.Context, auth *dataplane.MTLSAuthenticator) (*datapl
 // Production always initializes the real adapter. Missing CA trust, database
 // connectivity or authorization initialization fails startup visibly; no
 // rollout switch can downgrade Relay to a process that only serves health.
-func productionAuth(ctx context.Context) (*dataplane.MTLSAuthenticator, func(), error) {
+func productionAuth(ctx context.Context, state *statefile.Dir) (*dataplane.MTLSAuthenticator, func(), error) {
 	pem, err := os.ReadFile("/run/relay-auth/ca.pem")
 	if err != nil {
 		return nil, func() {}, errors.New("relay trust unavailable")
@@ -259,12 +268,18 @@ func productionAuth(ctx context.Context) (*dataplane.MTLSAuthenticator, func(), 
 	err = backend.RefreshAuthorization(initial, pool, auth)
 	cancel()
 	if err != nil {
-		pool.Close()
-		return nil, func() {}, err
+		// Start from the saved snapshot, keeping its original confirmation
+		// time so the retain window is never extended by restarting.
+		entries, at, loadErr := statefile.Load[[]dataplane.Authorization](state, "authorization")
+		if loadErr != nil || time.Since(at) >= dataplane.AuthorizationRetainAge || auth.Replace(entries, at) != nil {
+			pool.Close()
+			return nil, func() {}, err
+		}
+		slog.Warn("Relay started from saved authorization", "service", "relay", "event_type", "relay.authorization_from_disk")
 	}
 	worker, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
-	go func() { defer close(done); backend.RunAuthorization(worker, pool, auth) }()
+	go func() { defer close(done); backend.RunAuthorization(worker, pool, auth, state) }()
 	return auth, func() { stop(); <-done; pool.Close() }, nil
 }
 

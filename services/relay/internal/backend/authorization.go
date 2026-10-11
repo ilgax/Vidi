@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"relay/internal/dataplane"
+	"relay/internal/statefile"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -55,7 +56,10 @@ func RefreshAuthorization(ctx context.Context, pool *pgxpool.Pool, auth *datapla
 	}
 	return auth.Replace(entries, time.Now())
 }
-func RunAuthorization(ctx context.Context, pool *pgxpool.Pool, auth *dataplane.MTLSAuthenticator) {
+
+// RunAuthorization refreshes every 15 seconds and persists each confirmed
+// snapshot to state (nil disables persistence) for restarts during outages.
+func RunAuthorization(ctx context.Context, pool *pgxpool.Pool, auth *dataplane.MTLSAuthenticator, state *statefile.Dir) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	degraded := false
@@ -68,6 +72,12 @@ func RunAuthorization(ctx context.Context, pool *pgxpool.Pool, auth *dataplane.M
 		}
 		if err == nil && degraded {
 			slog.Info("Relay authorization restored", "service", "relay", "event_type", "relay.authorization_restored")
+		}
+		if err == nil {
+			entries, at := auth.Snapshot()
+			if saveErr := statefile.Save(state, "authorization", entries, at); saveErr != nil {
+				slog.Warn("Relay authorization snapshot not saved", "service", "relay", "event_type", "relay.state_save_failed")
+			}
 		}
 		degraded = err != nil
 		select {

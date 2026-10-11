@@ -50,7 +50,7 @@ func TestProductionAuthFailsClosedWithoutTrustInfrastructure(t *testing.T) {
 	if _, err := os.Stat("/run/relay-auth/ca.pem"); err == nil {
 		t.Skip("host provides Relay trust; the failure path is not exercisable")
 	}
-	if _, _, err := productionAuth(context.Background()); err == nil {
+	if _, _, err := productionAuth(context.Background(), nil); err == nil {
 		t.Fatal("production authentication must fail without CA trust")
 	}
 }

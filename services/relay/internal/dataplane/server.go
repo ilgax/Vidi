@@ -88,8 +88,13 @@ func New(config Config, auth Authenticator, policy Policy, tracker *activity.Tra
 	return s, nil
 }
 func (s *Server) Ready() bool { return s.auth.Ready() && s.serving.Load() }
+
+// usable is implemented by authenticators that keep a last known good
+// snapshot past readiness, so Relay can start during a backend outage.
+type usable interface{ Usable() bool }
+
 func (s *Server) Serve(conn net.PacketConn) error {
-	if !s.auth.Ready() {
+	if u, ok := s.auth.(usable); ok && !u.Usable() || !ok && !s.auth.Ready() {
 		return ErrAuthenticationUnavailable
 	}
 	if s.config.TLS == nil {

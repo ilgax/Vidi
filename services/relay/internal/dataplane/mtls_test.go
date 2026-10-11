@@ -207,3 +207,26 @@ func TestMTLSSnapshotConcurrentReplacement(t *testing.T) {
 		t.Fatal("unbounded snapshot accepted")
 	}
 }
+
+// A restart during a backend outage starts from the saved snapshot: not
+// ready, but still usable until the retain window ends.
+func TestMTLSRetainedSnapshotIsUsableButNotReady(t *testing.T) {
+	auth := NewMTLSAuthenticator(x509.NewCertPool())
+	entry := Authorization{Device: uuid.New(), Generation: uuid.New(), Identity: uuid.New(), Fingerprint: "abababababababababababababababababababababababababababababababab"}
+	if err := auth.Replace([]Authorization{entry}, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if auth.Ready() || !auth.Usable() {
+		t.Fatal("an hour-old snapshot must be usable but not ready")
+	}
+	entries, at := auth.Snapshot()
+	if len(entries) != 1 || entries[0] != entry || time.Since(at) < time.Hour {
+		t.Fatal("snapshot must return entries with their confirmation time")
+	}
+	if err := auth.Replace(entries, time.Now().Add(-AuthorizationRetainAge)); err != nil {
+		t.Fatal(err)
+	}
+	if auth.Usable() {
+		t.Fatal("expired snapshot must not be usable")
+	}
+}

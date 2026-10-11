@@ -76,6 +76,27 @@ func (a *MTLSAuthenticator) Ready() bool {
 	age := time.Since(a.loaded)
 	return a.roots != nil && a.current != nil && age >= 0 && age < AuthorizationMaxAge
 }
+
+// Usable reports whether the snapshot still authorizes devices: true through
+// a backend outage until AuthorizationRetainAge, while Ready is already false.
+func (a *MTLSAuthenticator) Usable() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	age := time.Since(a.loaded)
+	return a.roots != nil && a.current != nil && age >= 0 && age < AuthorizationRetainAge
+}
+
+// Snapshot returns a copy of the current entries and when the backend
+// confirmed them, for persisting the last known good state.
+func (a *MTLSAuthenticator) Snapshot() ([]Authorization, time.Time) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	entries := make([]Authorization, 0, len(a.current))
+	for _, e := range a.current {
+		entries = append(entries, e)
+	}
+	return entries, a.loaded
+}
 func (a *MTLSAuthenticator) TLSConfig(server tls.Certificate) *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{server}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: a.roots, SessionTicketsDisabled: true,
 		VerifyConnection: func(state tls.ConnectionState) error { _, err := a.authenticate(&state); return err }}

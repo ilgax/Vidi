@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"relay/internal/activity"
 	"relay/internal/policycache"
+	"relay/internal/statefile"
 	"time"
 
 	"github.com/google/uuid"
@@ -144,7 +145,7 @@ func Retain(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
-func RunPolicy(ctx context.Context, pool *pgxpool.Pool, cache *policycache.Cache) {
+func RunPolicy(ctx context.Context, pool *pgxpool.Pool, cache *policycache.Cache, state *statefile.Dir) {
 	timer := time.NewTicker(time.Minute)
 	defer timer.Stop()
 	previous := ""
@@ -155,7 +156,11 @@ func RunPolicy(ctx context.Context, pool *pgxpool.Pool, cache *policycache.Cache
 		if err != nil {
 			cache.Failed()
 		} else {
-			cache.Install(snapshot, time.Now())
+			now := time.Now()
+			cache.Install(snapshot, now)
+			if saveErr := statefile.Save(state, "policy", snapshot, now); saveErr != nil {
+				slog.Warn("Relay policy snapshot not saved", "service", "relay", "event_type", "relay.state_save_failed")
+			}
 		}
 		state := cache.State()
 		if state != previous {

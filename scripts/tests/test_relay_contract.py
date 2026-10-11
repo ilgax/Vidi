@@ -117,7 +117,13 @@ class RelayDeploymentContract(unittest.TestCase):
         # No opt-in Compose profile and no rollout environment switch remain.
         self.assertNotIn("profiles", relay)
         self.assertNotIn("RELAY_ENABLED", relay["environment"])
-        self.assertEqual(relay["environment"], {"DATABASE_URL": "postgres://fixture/relay"})
+        self.assertEqual(
+            relay["environment"],
+            {
+                "DATABASE_URL": "postgres://fixture/relay",
+                "RELAY_STATE_DIRECTORY": "/var/lib/vidi-relay",
+            },
+        )
         public = [p for p in relay["ports"] if p["host_ip"] != "127.0.0.1"]
         self.assertEqual(len(public), 1)
         self.assertEqual(public[0]["host_ip"], "192.0.2.10")
@@ -125,7 +131,12 @@ class RelayDeploymentContract(unittest.TestCase):
         self.assertEqual(public[0]["published"], "443")
         self.assertEqual(public[0]["target"], 8443)
         mounts = {volume["target"]: volume for volume in relay["volumes"]}
-        self.assertEqual(set(mounts), {"/run/relay-tls", "/run/relay-auth"})
+        self.assertEqual(
+            set(mounts), {"/run/relay-tls", "/run/relay-auth", "/var/lib/vidi-relay"}
+        )
+        # Writable state holds only last known good snapshots, never key material.
+        self.assertEqual(mounts["/var/lib/vidi-relay"]["type"], "volume")
+        self.assertEqual(mounts["/var/lib/vidi-relay"]["source"], "relay_state")
         for target, source in (
             ("/run/relay-tls", "/tmp/relay-tls"),
             ("/run/relay-auth", "/tmp/relay-auth"),
