@@ -10,7 +10,7 @@ import (
 )
 
 func TestMonitorDoesNotClaimForwardingHealth(t *testing.T) {
-	for path, status := range map[string]int{"/livez": 200, "/readyz": 503, "/upstreamz": 503, "/metrics": 200, "/": 404} {
+	for path, status := range map[string]int{"/livez": 200, "/readyz": 503, "/upstreamz": 503, "/servingz": 503, "/metrics": 200, "/": 404} {
 		recorder := httptest.NewRecorder()
 		monitor(nil).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
 		if recorder.Code != status {

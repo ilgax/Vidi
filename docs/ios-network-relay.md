@@ -212,6 +212,18 @@ fail-open; **Relay process/host/network outage cannot be made fail-open by this
 server** and may break eligible device traffic until profile removal. Control-plane
 exclusions are the recovery path and require physical testing.
 
+### Automatic removal when Relay is unusable
+
+Core probes Relay's `/servingz` every 30 seconds (listener up, authorization
+usable from a fresh or retained snapshot, public names resolvable). After 10
+minutes of continuous failure it sets `system_settings["ios_relay_guard"]`
+to suspended, which resolves every device as disabled, so the reconciler
+removes `com.vidi.ios.relay` from all iPads; DNS filtering stays on. After
+10 continuous healthy minutes it clears the flag and profiles are reinstalled
+with the existing identity. The `relay_auto_suspended` developer incident
+tracks the state. Removal is delivered over the direct management exclusions,
+so it requires this server's MDM: a whole-host outage cannot trigger it.
+
 ### Transport and accounting bounds
 
 Pinned `quic-go v0.60.0` and `masque-go v0.4.0` own QUIC, H3 DATA/datagram/capsule

@@ -50,6 +50,15 @@ func monitor(dns *upstream.Checker, servers ...*dataplane.Server) http.Handler {
 			}
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, transport.Blocker+"\n")
+		case "/servingz":
+			// Whether devices can actually use Relay right now: listener up,
+			// authorization usable (fresh or retained) and names resolvable.
+			// Core removes Relay profiles when this stays false.
+			if len(servers) > 0 && servers[0].Serving() && dns != nil && dns.Healthy() {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
 		case "/upstreamz":
 			// Separate from readiness: restarting Relay cannot fix the resolver.
 			if dns != nil && dns.Healthy() {

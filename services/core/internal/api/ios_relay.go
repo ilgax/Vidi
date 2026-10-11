@@ -77,6 +77,15 @@ func loadRelayStatus(ctx context.Context, exec sqlExecutor, id uuid.UUID) (relay
 	if err != nil {
 		return s, err
 	}
+	suspended, err := relayGuardSuspended(ctx, exec)
+	if err != nil {
+		return s, err
+	}
+	if suspended {
+		// Relay itself is unusable: remove the profile so the iPad keeps
+		// DNS-filtered internet; it is reinstalled when Relay recovers.
+		device.Override = relayconfig.Disabled
+	}
 	device.IdentityRevision, err = relayDesiredIdentity(ctx, exec, id)
 	if err != nil {
 		return s, err

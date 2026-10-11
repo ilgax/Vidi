@@ -1536,6 +1536,13 @@
         "dev_title": "İzleme arka plana geçti",
         "dev_description": "Cihaz kullanıcı değişikliği bildirdi. Vidi diğer kullanıcıyı belirleyemez."
       },
+      "relay_auto_suspended": {
+        "title": "Relay duraklatıldı",
+        "description": "Relay kullanılamadığı için Vidi, Relay'i iPad'lerden kaldırdı. DNS filtreleme açık kalır.",
+        "action": "Relay servis günlüklerini kontrol edin. Relay 10 dakika sağlıklı kaldıktan sonra otomatik olarak yeniden yüklenir.",
+        "dev_title": "Relay kullanılamıyor, profiller kaldırıldı",
+        "dev_description": "Relay 10 dakika boyunca hizmet vermedi (kapalı, kullanılabilir yetkilendirme yok veya adlar çözümlenemiyor). Relay profilleri kaldırıldı; 10 sağlıklı dakikadan sonra yeniden yüklenecek."
+      },
       "dns_backend_outage": {
         "title": "İzleme geçici olarak kullanılamıyor",
         "description": "Ortak bir hizmet sorunu izlemeyi etkiliyor.",

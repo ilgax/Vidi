@@ -129,6 +129,7 @@ func makeIncidentCatalog() map[string]IncidentType {
 		c.EvidenceClass, c.ScheduleAware, c.Absence = EvidenceFresh, c.Absence, false
 		result[name] = c
 	}
+	result[relayGuardIncident] = IncidentType{Type: relayGuardIncident, Audience: "dev", Component: "system", Severity: "critical", EvidenceClass: EvidenceState, Wired: true}
 	for _, name := range []string{"host_capacity_pressure", "host_service_failed", "host_timer_failed", "host_worker_stale", "operations_health_unavailable"} {
 		result[name] = IncidentType{Type: name, Audience: "dev", Component: "operations", Severity: "warning", Stability: 300, RepeatWindow: 1800, RepeatThreshold: 4, EvidenceClass: EvidenceFresh, Wired: true}
 	}

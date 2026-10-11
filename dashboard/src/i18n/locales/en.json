@@ -1536,6 +1536,13 @@
         "dev_title": "Monitoring moved to the background",
         "dev_description": "The device reported a user switch. Vidi cannot identify the other user."
       },
+      "relay_auto_suspended": {
+        "title": "Relay paused",
+        "description": "Relay was unusable, so Vidi removed Relay from iPads. DNS filtering stays on.",
+        "action": "Check the relay service logs. Relay is reinstalled automatically after it has been healthy for 10 minutes.",
+        "dev_title": "Relay unusable, profiles removed",
+        "dev_description": "Relay stopped serving for 10 minutes (down, no usable authorization, or names not resolving). Relay profiles were removed and will be reinstalled after 10 healthy minutes."
+      },
       "dns_backend_outage": {
         "title": "Monitoring temporarily unavailable",
         "description": "A shared service problem is affecting monitoring.",

@@ -93,6 +93,15 @@ func (s *Server) Ready() bool { return s.auth.Ready() && s.serving.Load() }
 // snapshot past readiness, so Relay can start during a backend outage.
 type usable interface{ Usable() bool }
 
+// Serving reports whether the listener is up and still authorizing devices,
+// including from a retained snapshot while the backend is unreachable.
+func (s *Server) Serving() bool {
+	if u, ok := s.auth.(usable); ok {
+		return u.Usable() && s.serving.Load()
+	}
+	return s.Ready()
+}
+
 func (s *Server) Serve(conn net.PacketConn) error {
 	if u, ok := s.auth.(usable); ok && !u.Usable() || !ok && !s.auth.Ready() {
 		return ErrAuthenticationUnavailable
