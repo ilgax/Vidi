@@ -7,6 +7,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 import sentry_sdk
 from asyncpg import PostgresError
 from fastapi import FastAPI, HTTPException, Request, status
@@ -328,6 +329,54 @@ app.include_router(teacher_domain_icons.router)
 app.include_router(teacher_schedules.router)
 app.include_router(teacher_lock_image.router)
 app.include_router(teacher_branding.router)
+
+
+async def _database_ok() -> bool:
+    try:
+        async with async_session_factory() as session:
+            await session.execute(text("SELECT 1"))
+        return True
+    except (OSError, PostgresError, SQLAlchemyError):
+        return False
+
+
+async def _service_ok(client: httpx.AsyncClient, url: str) -> bool:
+    try:
+        response = await client.get(url)
+    except httpx.HTTPError:
+        return False
+    return response.status_code == status.HTTP_200_OK
+
+
+@app.get("/api/health/students", tags=["health"])
+async def student_paths_health() -> JSONResponse:
+    """One URL for an external uptime monitor covering what students rely on.
+
+    Static /healthz only proves nginx is up; this fails when Relay is not
+    ready, Relay cannot resolve public names, DNS filtering is down or the
+    database is unreachable. Only fixed check names leave the server.
+    """
+    async with httpx.AsyncClient(timeout=3.0) as client:
+        database, relay, relay_dns, dns = await asyncio.gather(
+            _database_ok(),
+            _service_ok(client, f"{settings.RELAY_MONITOR_URL}/readyz"),
+            _service_ok(client, f"{settings.RELAY_MONITOR_URL}/upstreamz"),
+            _service_ok(client, f"{settings.DNS_PLUGIN_URL}/health"),
+        )
+    checks = {
+        "database": database,
+        "relay": relay,
+        "relay_dns": relay_dns,
+        "dns": dns,
+    }
+    healthy = all(checks.values())
+    return JSONResponse(
+        status_code=status.HTTP_200_OK
+        if healthy
+        else status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"status": "ok" if healthy else "degraded", "checks": checks},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/health", response_model=DataResponse[dict], tags=["health"])

@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     DNS_PLUGIN_URL: str = "http://dns:8053"
     # Internal URL for the Go Core service
     CORE_API_URL: str = "http://core:8002"
+    # Relay's internal monitor listener (readiness and upstream DNS checks)
+    RELAY_MONITOR_URL: str = "http://relay:8090"
     # Shared secret for authenticated Admin -> Core lifecycle callbacks.
     INTERNAL_API_KEY: str = ""
     # Public address only; the independent console owns its credentials and sessions.
