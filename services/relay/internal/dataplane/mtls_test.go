@@ -108,14 +108,28 @@ func TestMTLSCertificateValidation(t *testing.T) {
 			}
 		})
 	}
+	// A backend outage turns readiness red but keeps the last known good
+	// snapshot authorizing devices until the retain window ends.
 	if err := auth.Replace([]Authorization{entry}, time.Now().Add(-AuthorizationMaxAge)); err != nil {
 		t.Fatal(err)
 	}
 	if auth.Ready() {
 		t.Fatal("stale snapshot ready")
 	}
+	if _, err := auth.Authenticate(context.Background(), r); err != nil {
+		t.Fatal("last known good snapshot rejected during a backend outage")
+	}
+	if auth.AuthorizedDevices() != 1 {
+		t.Fatal("retained snapshot must still count its devices")
+	}
+	if err := auth.Replace([]Authorization{entry}, time.Now().Add(-AuthorizationRetainAge)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := auth.Authenticate(context.Background(), r); err == nil {
-		t.Fatal("stale accepted")
+		t.Fatal("expired snapshot accepted")
+	}
+	if auth.AuthorizedDevices() != 0 {
+		t.Fatal("expired snapshot must report zero devices")
 	}
 	for _, request := range []*http.Request{{}, {TLS: &tls.ConnectionState{}}, {TLS: &tls.ConnectionState{HandshakeComplete: true, PeerCertificates: []*x509.Certificate{nil}}}} {
 		if _, err := auth.Authenticate(context.Background(), request); err == nil {

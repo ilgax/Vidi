@@ -50,7 +50,7 @@ Relay verifies the client chain and strict binding, then looks up its SHA-256
 fingerprint in the current authorization snapshot. Refresh reads active enrolled
 iOS devices, authoritative supported OS, runtime enablement, current generation
 and active identity. It refreshes every 15 seconds; an unavailable backend retains
-that authorization for **at most two minutes**. New CONNECTs and established flows
+that authorization for **at most 24 hours** (readiness turns red after two minutes). New CONNECTs and established flows
 (rechecked at most five seconds later) stop authorizing after revocation/staleness.
 TLS session tickets and 0-RTT are disabled. Repeated ordinary authenticated
 connections are allowed. No client header, URL claim or CN alone establishes identity.

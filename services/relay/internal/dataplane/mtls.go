@@ -17,7 +17,15 @@ import (
 
 var ErrClientCertificate = errors.New("relay client authorization rejected")
 
+// AuthorizationMaxAge bounds readiness: an older snapshot means backend
+// refreshes are failing, so health checks go red and alerts fire.
 const AuthorizationMaxAge = 2 * time.Minute
+
+// AuthorizationRetainAge bounds how long the last known good snapshot keeps
+// authorizing devices while the backend is unreachable. Revocations are written
+// to the same database, so a database outage cannot hide a newer revocation,
+// and strict-Relay devices keep their internet through restarts and outages.
+const AuthorizationRetainAge = 24 * time.Hour
 const MaxAuthorizations = 50000
 
 type Authorization struct {
@@ -27,7 +35,8 @@ type Authorization struct {
 
 // MTLSAuthenticator verifies the certificate AND an immutable, bounded snapshot
 // of current enrollment authorization. No database or network call is on-path.
-// Auth freshness fails closed, independently of policy's fail-open behavior.
+// Auth freshness fails closed after AuthorizationRetainAge, independently of
+// policy's fail-open behavior. Unknown or revoked certificates never pass.
 type MTLSAuthenticator struct {
 	roots   *x509.CertPool
 	mu      sync.RWMutex
@@ -101,7 +110,7 @@ func (a *MTLSAuthenticator) authenticate(state *tls.ConnectionState) (Identity, 
 	e, ok := a.current[fingerprint]
 	age := time.Since(a.loaded)
 	a.mu.RUnlock()
-	if !ok || age < 0 || age >= AuthorizationMaxAge {
+	if !ok || age < 0 || age >= AuthorizationRetainAge {
 		return Identity{}, ErrClientCertificate
 	}
 	uri := cert.URIs[0]
@@ -112,12 +121,12 @@ func (a *MTLSAuthenticator) authenticate(state *tls.ConnectionState) (Identity, 
 }
 
 // AuthorizedDevices is a safe aggregate for operational visibility, never an
-// identity listing. Stale snapshots report zero usable authorizations.
+// identity listing. Expired snapshots report zero usable authorizations.
 func (a *MTLSAuthenticator) AuthorizedDevices() int {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	age := time.Since(a.loaded)
-	if age < 0 || age >= AuthorizationMaxAge {
+	if age < 0 || age >= AuthorizationRetainAge {
 		return 0
 	}
 	return len(a.current)
