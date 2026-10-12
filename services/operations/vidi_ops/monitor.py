@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .auto_reboot import STATE_KEY as AUTO_REBOOT_KEY
+from .auto_reboot import AutoReboot
 from .contracts import canonical, digest
 from .health_projection import host_checks
 from .management_backup import backup_health
@@ -223,7 +225,22 @@ class Monitor:
                     connection.execute(
                         "DELETE FROM monitor_state WHERE id=?", (row["id"],)
                     )
+        self.auto_reboot()
         self.notify()
+
+    def auto_reboot(self):
+        rows = {item["id"]: item for item in self.status()}
+        probes = [item for key, item in rows.items() if key.startswith("probe:")]
+        previous = rows.get(AUTO_REBOOT_KEY, {}).get("details", {})
+        result = AutoReboot(self.store, self.vault, self.client).run(
+            self.record, self.store.hosts(), probes, previous
+        )
+        if result is False and AUTO_REBOOT_KEY in rows:
+            # Disabled or unconfigured: no stale state or notification remains.
+            with self.store.connect() as connection:
+                connection.execute(
+                    "DELETE FROM monitor_state WHERE id=?", (AUTO_REBOOT_KEY,)
+                )
 
     def notify(self):
         endpoint = self.vault.get("outage_webhook")

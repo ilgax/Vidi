@@ -15,6 +15,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import management_configuration
 from .auth import Auth, hash_password, verify_password
+from .auto_reboot import configuration as auto_reboot_configuration
+from .auto_reboot import public_view as auto_reboot_view
+from .auto_reboot import validate_credentials
 from .contracts import CAPABILITIES, HOST_ROLES, catalog
 from .health_projection import project_health
 from .monitor import Monitor, public_url, validate_probes
@@ -94,6 +97,12 @@ class CodeActivation(StrictBody):
 
 class RecoveredPassword(StrictBody):
     password: str = Field(min_length=14, max_length=256)
+
+
+class AutoRebootConfiguration(StrictBody):
+    enabled: bool
+    key: str | None = Field(default=None, max_length=200)
+    hash: str | None = Field(default=None, max_length=200)
 
 
 class MonitoringConfiguration(StrictBody):
@@ -400,6 +409,37 @@ def create_app(
         if body.webhook is not None:
             vault.put("outage_webhook", body.webhook, user["id"])
         return {"ok": True}
+
+    @app.get("/ops/api/auto-reboot")
+    def auto_reboot(request: Request):
+        operator(request)
+        return auto_reboot_view(vault)
+
+    @app.put("/ops/api/auto-reboot")
+    def configure_auto_reboot(body: AutoRebootConfiguration, request: Request):
+        user = operator(request, True)
+        current = auto_reboot_configuration(vault) or {}
+        if (body.key is None) != (body.hash is None):
+            raise ValueError("Enter both the API key and the API hash")
+        key = (
+            validate_credentials(body.key)
+            if body.key is not None
+            else current.get("key")
+        )
+        hash_ = (
+            validate_credentials(body.hash)
+            if body.hash is not None
+            else current.get("hash")
+        )
+        if not key or not hash_:
+            raise ValueError("Enter the provider API key and hash first")
+        # Credentials are write-only: only configured/enabled leave the vault.
+        vault.put(
+            "racknerd_api",
+            json.dumps({"key": key, "hash": hash_, "enabled": body.enabled}),
+            user["id"],
+        )
+        return auto_reboot_view(vault)
 
     @app.get("/ops/api/resources/{host_id}")
     def resources(host_id: str, request: Request, hourly: bool = False):

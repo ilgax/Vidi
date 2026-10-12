@@ -1033,3 +1033,19 @@ sudo /opt/vidi-operations/venv/bin/python \
 Then recheck the normal public application API health and remove the private incoming
 artifact directories. This procedure does not enroll accounts, generate recovery
 codes, register hosts, or modify the executor identity.
+
+## Automatic reboot of a frozen production VPS
+
+A guest that hangs cannot reboot itself, and the RackNerd panel keeps showing
+it online. **Operations > Monitoring > Automatic reboot** stores the VPS's
+RackNerd client API key and hash (enable the API in the RackNerd panel first;
+the credentials are write-only and encrypted in the management vault).
+
+When enabled, Operations reboots the VPS through
+`https://ctrl.racknerd.com/api/client/command.php` only if all of these hold:
+the production executor heartbeat is missing, every configured public probe is
+failing, both for at least 10 minutes; the management host itself reaches the
+internet; and RackNerd reports the VM as `online` (a VM that was shut down is
+left alone). Reboots are at least 20 minutes apart and capped at three per 24
+hours. A reboot raises the `system:auto-reboot` monitor state, which goes to the
+independent webhook like other monitor states; blocked attempts report why.
