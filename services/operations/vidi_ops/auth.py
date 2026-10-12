@@ -149,11 +149,7 @@ class Auth:
         return dict(row)
 
     def require_registration_authority(self, user, has_keys):
-        if (
-            has_keys
-            and not user.get("recovery")
-            and not 0 <= self.store.clock() - user["verified"] <= 300
-        ):
+        if has_keys and not user.get("recovery") and not user["verified"]:
             raise PermissionError("Verify an existing passkey first")
 
     def begin(self, user, kind):
