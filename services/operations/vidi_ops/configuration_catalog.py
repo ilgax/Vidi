@@ -158,6 +158,7 @@ add(
 )
 add("CORE_API_URL DNS_PLUGIN_URL", "url", "network", "admin", "network_change")
 add("ADMIN_INTERNAL_URL", "url", "network", "core", "network_change", ("INTERNAL_API_KEY",))
+add("RELAY_MONITOR_URL", "url", "network", "admin core", "network_change")
 add("BACKEND_URL DNS_UPSTREAM", "url", "network", "dns", "network_change")
 add("DNS_DOMAIN", "authority", "network", "admin core", "origin_change")
 add("LISTEN_ADDR", "authority", "network", "dns", "network_change")
@@ -380,6 +381,7 @@ DEFAULTS = {
     "FCM_CREDENTIALS_PATH": {"admin": "/app/secrets/fcm_credentials.json"},
     "CORE_API_URL": {"admin": "http://core:8002"},
     "ADMIN_INTERNAL_URL": {"core": "http://admin:8000"},
+    "RELAY_MONITOR_URL": {"admin": "http://relay:8090", "core": "http://relay:8090"},
     "ANDROID_PACKAGE_NAME": {"admin": "dev.ilgax.vidi"},
     "DNS_PLUGIN_URL": {"admin": "http://dns:8053"},
     "BACKEND_URL": {"dns": "http://backend:8000"},
