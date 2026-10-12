@@ -135,7 +135,7 @@ class Auth:
     def session(self, token: str, elevated=False):
         with self.store.connect() as connection:
             row = connection.execute(
-                """SELECT o.*,s.verified,
+                """SELECT o.*,s.verified,s.expires AS session_expires,
                 EXISTS(SELECT 1 FROM recovery_sessions r WHERE r.token=s.token) AS recovery
                 FROM sessions s JOIN operators o ON o.id=s.operator_id
                 WHERE s.token=? AND s.version=o.version AND o.active=1 AND s.expires>?""",
@@ -143,9 +143,8 @@ class Auth:
             ).fetchone()
         if row is None:
             raise PermissionError("Sign in to Operations")
-        if elevated and (
-            row["recovery"] or not 0 <= self.store.clock() - row["verified"] <= 300
-        ):
+        # A passkey verified once at sign-in covers every change for the session.
+        if elevated and (row["recovery"] or not row["verified"]):
             raise PermissionError("Verify your Operations passkey before this action")
         return dict(row)
 

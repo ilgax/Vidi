@@ -310,7 +310,9 @@ def create_app(
         return {
             "id": user["id"],
             "name": user["name"],
-            "verified_until": user["verified"] + 300,
+            "verified_until": user["session_expires"]
+            if user["verified"] and not user["recovery"]
+            else 0,
             "passkeys": [dict(row) for row in keys],
             "recovery_session": bool(user["recovery"]),
             "recovery_codes": recovery.status(user),

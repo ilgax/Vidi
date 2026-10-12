@@ -342,7 +342,7 @@ dashboard does not integrate with GitHub.
 Under **Services & logs** or **Backups**, inspect **Backup schedules** and refresh
 diagnostics before choosing **Repair schedule**. Production exposes the scheduled
 backup, manual-request worker and freshness watchdog. A verifier exposes only its
-weekly restore-verification schedule. A fresh passkey verification and tested
+weekly restore-verification schedule. A passkey verification (once per sign-in) and tested
 offline recovery codes are required for repair.
 
 The review binds the shipped and installed timer/service definitions, ownership,

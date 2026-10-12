@@ -57,3 +57,21 @@ def test_concurrent_first_registration_requires_authorization_after_owner_enroll
     assert auth.session(token, elevated=True)["id"] == owner["id"]
     with auth.store.connect() as connection:
         assert connection.execute("SELECT count(*) FROM passkeys").fetchone()[0] == 2
+
+
+def test_passkey_verification_lasts_for_the_whole_session(tmp_path):
+    clock = [1000.0]
+    store = Store(tmp_path / "ops.sqlite")
+    store.clock = lambda: clock[0]
+    auth = Auth(store, "https://ops.test", "ops.test")
+    auth.bootstrap("dev", "initial-password-long-enough")
+    password_only = auth.login("dev", "initial-password-long-enough", "client")
+    user = auth.session(password_only)
+    verified = auth.new_session(user, verified=True)
+    clock[0] += 3000
+    assert auth.session(verified, elevated=True)["id"] == user["id"]
+    with pytest.raises(PermissionError, match="Verify your Operations passkey"):
+        auth.session(password_only, elevated=True)
+    clock[0] += 601
+    with pytest.raises(PermissionError, match="Sign in to Operations"):
+        auth.session(verified, elevated=True)
