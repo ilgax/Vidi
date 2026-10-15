@@ -13,6 +13,10 @@
 export const DEFAULT_FALLBACK_URL = "https://family.cloudflare-dns.com/dns-query";
 export const DEFAULT_ORIGIN_TIMEOUT_MS = 2500;
 export const DEFAULT_BREAKER_OPEN_MS = 30_000;
+// Consecutive unreachable results before the breaker opens. One slow or lost
+// query used to send every iPad on the isolate to the fallback for 30 s, which
+// skipped Vidi filtering and left gaps in DNS activity while Vidi was fine.
+export const DEFAULT_BREAKER_THRESHOLD = 3;
 
 const DNS_MESSAGE = "application/dns-message";
 const MAX_BODY_BYTES = 64 * 1024;
@@ -29,7 +33,17 @@ export function createHandler(options = {}) {
   const fallbackUrl = options.fallbackUrl ?? DEFAULT_FALLBACK_URL;
   const timeoutMs = options.originTimeoutMs ?? DEFAULT_ORIGIN_TIMEOUT_MS;
   const breakerOpenMs = options.breakerOpenMs ?? DEFAULT_BREAKER_OPEN_MS;
+  const breakerThreshold = options.breakerThreshold ?? DEFAULT_BREAKER_THRESHOLD;
   let breakerOpenUntil = 0;
+  let failures = 0;
+
+  function originUnreachable() {
+    failures += 1;
+    if (failures >= breakerThreshold) {
+      breakerOpenUntil = now() + breakerOpenMs;
+      failures = 0;
+    }
+  }
 
   async function resolveViaFallback(method, query, body) {
     const target = new URL(fallbackUrl);
@@ -85,14 +99,15 @@ export function createHandler(options = {}) {
     try {
       response = await fetchImpl(originRequest);
     } catch {
-      breakerOpenUntil = now() + breakerOpenMs;
+      originUnreachable();
       return resolveViaFallback(method, query, body);
     }
     if (response.status < 500) {
+      failures = 0;
       return response;
     }
     if (UNREACHABLE_STATUSES.has(response.status)) {
-      breakerOpenUntil = now() + breakerOpenMs;
+      originUnreachable();
     }
     return resolveViaFallback(method, query, body);
   };

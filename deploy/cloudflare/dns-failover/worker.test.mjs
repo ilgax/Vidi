@@ -70,15 +70,32 @@ test("POST body is forwarded to the fallback resolver", async () => {
   assert.deepEqual(new Uint8Array(await calls[0].input.arrayBuffer()), body);
 });
 
-test("unreachable origin opens the breaker until it expires", async () => {
+test("one unreachable result falls back for that query only", async () => {
+  let originUp = false;
+  const { handle } = setup({ origin: () => (originUp ? ok() : down()) });
+  const first = await handle(new Request(`${ORIGIN}?dns=${QUERY}`));
+  assert.equal(first.headers.get("x-vidi-dns-fallback"), "1");
+  originUp = true;
+  const next = await handle(new Request(`${ORIGIN}?dns=${QUERY}`));
+  assert.equal(next.headers.get("x-vidi-dns-fallback"), null);
+});
+
+test("a success resets the unreachable count", async () => {
+  const results = [down, down, ok, down, down, ok];
+  const { handle, calls } = setup({ origin: () => results.shift()() });
+  for (let i = 0; i < 6; i++) await handle(new Request(`${ORIGIN}?dns=${QUERY}`));
+  assert.equal(calls.filter((c) => !c.url.startsWith(DEFAULT_FALLBACK_URL)).length, 6);
+});
+
+test("repeatedly unreachable origin opens the breaker until it expires", async () => {
   let originUp = false;
   const { handle, calls, advance } = setup({ origin: () => (originUp ? ok() : down()) });
-  await handle(new Request(`${ORIGIN}?dns=${QUERY}`));
+  for (let i = 0; i < 3; i++) await handle(new Request(`${ORIGIN}?dns=${QUERY}`));
   originUp = true;
   advance(10_000);
   const skipped = await handle(new Request(`${ORIGIN}?dns=${QUERY}`));
   assert.equal(skipped.headers.get("x-vidi-dns-fallback"), "1");
-  assert.equal(calls.length, 3); // origin, fallback, fallback
+  assert.equal(calls.length, 7); // 3 x (origin, fallback), then fallback only
   advance(21_000);
   const recovered = await handle(new Request(`${ORIGIN}?dns=${QUERY}`));
   assert.equal(recovered.headers.get("x-vidi-dns-fallback"), null);

@@ -15,9 +15,10 @@ it is not affected by this Worker.
   and marks the response `X-Vidi-DNS-Fallback: 1`.
 - 4xx and 429 are always passed through, so a removed or revoked device never
   gets DNS from the fallback.
-- After an unreachable origin, it skips the origin for 30 s in that Worker
-  instance so lookups don't each wait for the timeout. An origin 502/503 only
-  falls back for that one query.
+- After 3 unreachable results in a row, it skips the origin for 30 s in that
+  Worker instance so lookups don't each wait for the timeout. A single slow or
+  failed query, or an origin 502/503, only falls back for that one query, so
+  Vidi filtering and DNS activity aren't skipped for everyone over one blip.
 - The credential in the path is never sent to the fallback resolver.
 
 Tests: `node --test deploy/cloudflare/dns-failover/worker.test.mjs`.
