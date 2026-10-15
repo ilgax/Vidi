@@ -42,7 +42,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{Endpoint: "https://relay.vidi.ilgax.dev/.well-known/masque/udp/{target_host}/{target_port}/", MaxFlows: 2048, PerDeviceFlows: 128, MaxSessions: 512, IdleTimeout: 5 * time.Minute, MaxLifetime: 24 * time.Hour}
+	return Config{Endpoint: "https://relay.vidi.ilgax.dev/.well-known/masque/udp/{target_host}/{target_port}/", MaxFlows: 4096, PerDeviceFlows: 256, MaxSessions: 512, IdleTimeout: 5 * time.Minute, MaxLifetime: 24 * time.Hour}
 }
 
 type Server struct {
@@ -60,7 +60,7 @@ type Server struct {
 	cancel                                                              context.CancelFunc
 	ctx                                                                 context.Context
 	Accepted, Denied, Rejected, Unreachable, UploadBytes, DownloadBytes atomic.Uint64
-	DatagramDrops                                                       atomic.Uint64
+	DatagramDrops, CapacityRejected                                     atomic.Uint64
 	sessions                                                            atomic.Int64
 	serving                                                             atomic.Bool
 }
@@ -176,6 +176,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.acquire(identity.Device) {
+		s.diagnostic(identity.Device, "relay.capacity_rejected", "flows", s.CapacityRejected.Add(1))
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -389,6 +390,10 @@ func (s *Server) forwardTCP(ctx context.Context, w http.ResponseWriter, remote n
 	group.Wait()
 }
 
+// udpFlowBuffer is requested per forwarding socket; the kernel caps it at
+// net.core.rmem_max/wmem_max (about 208 KiB by default).
+const udpFlowBuffer = 256 << 10
+
 // masque-go deliberately owns all MASQUE/HTTP datagram framing. Its concrete
 // UDP socket API is adapted with a loopback bridge for periodic byte accounting,
 // bounded cancellation and timeouts. The extra socket/copy cost is explicit.
@@ -405,13 +410,16 @@ func (s *Server) forwardUDP(ctx context.Context, w http.ResponseWriter, request 
 		return
 	}
 	defer func() { _ = local.Close() }()
-	_ = bridge.SetReadBuffer(32 << 10)
-	_ = bridge.SetWriteBuffer(32 << 10)
-	_ = local.SetReadBuffer(32 << 10)
-	_ = local.SetWriteBuffer(32 << 10)
+	// QUIC downloads (YouTube, Google, Instagram) arrive in bursts. Buffers
+	// smaller than the kernel default drop those bursts whenever this process
+	// is briefly descheduled, and the inner QUIC connection then slows down.
+	_ = bridge.SetReadBuffer(udpFlowBuffer)
+	_ = bridge.SetWriteBuffer(udpFlowBuffer)
+	_ = local.SetReadBuffer(udpFlowBuffer)
+	_ = local.SetWriteBuffer(udpFlowBuffer)
 	if udp, ok := remote.(*net.UDPConn); ok {
-		_ = udp.SetReadBuffer(32 << 10)
-		_ = udp.SetWriteBuffer(32 << 10)
+		_ = udp.SetReadBuffer(udpFlowBuffer)
+		_ = udp.SetWriteBuffer(udpFlowBuffer)
 	}
 	peer := local.LocalAddr().(*net.UDPAddr)
 	w.Header().Set("Capsule-Protocol", "?1")
@@ -475,7 +483,7 @@ func (s *Server) Metrics() string {
 	if auth, ok := s.auth.(*MTLSAuthenticator); ok {
 		authorization = fmt.Sprintf("vidi_relay_authorized_devices %d\n", auth.AuthorizedDevices())
 	}
-	return authorization + fmt.Sprintf("vidi_relay_ready %d\nvidi_relay_active_flows %d\nvidi_relay_accepted_total %d\nvidi_relay_denied_total %d\nvidi_relay_auth_rejected_total %d\nvidi_relay_destination_unreachable_total %d\nvidi_relay_uploaded_bytes_total %d\nvidi_relay_downloaded_bytes_total %d\nvidi_relay_telemetry_dropped_total %d\nvidi_relay_policy_degraded %d\nvidi_relay_udp_dropped_total %d\n", boolInt(s.Ready()), s.Active(), s.Accepted.Load(), s.Denied.Load(), s.Rejected.Load(), s.Unreachable.Load(), s.UploadBytes.Load(), s.DownloadBytes.Load(), s.tracker.Dropped.Load(), boolInt(s.policy.State() != "healthy"), s.DatagramDrops.Load())
+	return authorization + fmt.Sprintf("vidi_relay_ready %d\nvidi_relay_active_flows %d\nvidi_relay_accepted_total %d\nvidi_relay_denied_total %d\nvidi_relay_auth_rejected_total %d\nvidi_relay_destination_unreachable_total %d\nvidi_relay_uploaded_bytes_total %d\nvidi_relay_downloaded_bytes_total %d\nvidi_relay_telemetry_dropped_total %d\nvidi_relay_policy_degraded %d\nvidi_relay_udp_dropped_total %d\nvidi_relay_capacity_rejected_total %d\nvidi_relay_sessions %d\n", boolInt(s.Ready()), s.Active(), s.Accepted.Load(), s.Denied.Load(), s.Rejected.Load(), s.Unreachable.Load(), s.UploadBytes.Load(), s.DownloadBytes.Load(), s.tracker.Dropped.Load(), boolInt(s.policy.State() != "healthy"), s.DatagramDrops.Load(), s.CapacityRejected.Load(), s.sessions.Load())
 }
 func boolInt(value bool) int {
 	if value {

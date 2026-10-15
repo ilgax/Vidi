@@ -42,7 +42,18 @@ type MTLSAuthenticator struct {
 	mu      sync.RWMutex
 	current map[string]Authorization
 	loaded  time.Time
+	// verified remembers leaf certificates whose chain already verified
+	// against roots, with the window that chain is valid for. Every CONNECT
+	// stream and every open flow's 5 s watchdog re-authenticates, and full
+	// chain verification on each of those calls costs Relay real CPU.
+	verifiedMu sync.Mutex
+	verified   map[[32]byte]validity
 }
+
+type validity struct{ notBefore, notAfter time.Time }
+
+// maxVerified bounds the verification cache; it is cleared when full.
+const maxVerified = 2 * MaxAuthorizations
 
 func NewMTLSAuthenticator(roots *x509.CertPool) *MTLSAuthenticator {
 	return &MTLSAuthenticator{roots: roots}
@@ -115,17 +126,21 @@ func (a *MTLSAuthenticator) authenticate(state *tls.ConnectionState) (Identity, 
 	if cert == nil || cert.IsCA || len(cert.ExtKeyUsage) != 1 || cert.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth || len(cert.UnknownExtKeyUsage) != 0 || cert.KeyUsage != x509.KeyUsageDigitalSignature || len(cert.URIs) != 1 || len(cert.DNSNames) != 0 || len(cert.IPAddresses) != 0 || len(cert.EmailAddresses) != 0 {
 		return Identity{}, ErrClientCertificate
 	}
-	intermediates := x509.NewCertPool()
-	for _, c := range state.PeerCertificates[1:] {
-		if c == nil {
+	sum := sha256.Sum256(cert.Raw)
+	if !a.chainVerified(sum, time.Now()) {
+		intermediates := x509.NewCertPool()
+		for _, c := range state.PeerCertificates[1:] {
+			if c == nil {
+				return Identity{}, ErrClientCertificate
+			}
+			intermediates.AddCert(c)
+		}
+		chains, err := cert.Verify(x509.VerifyOptions{Roots: a.roots, Intermediates: intermediates, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+		if err != nil {
 			return Identity{}, ErrClientCertificate
 		}
-		intermediates.AddCert(c)
+		a.rememberChain(sum, chains)
 	}
-	if _, err := cert.Verify(x509.VerifyOptions{Roots: a.roots, Intermediates: intermediates, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
-		return Identity{}, ErrClientCertificate
-	}
-	sum := sha256.Sum256(cert.Raw)
 	fingerprint := hex.EncodeToString(sum[:])
 	a.mu.RLock()
 	e, ok := a.current[fingerprint]
@@ -139,6 +154,36 @@ func (a *MTLSAuthenticator) authenticate(state *tls.ConnectionState) (Identity, 
 		return Identity{}, ErrClientCertificate
 	}
 	return Identity{Device: e.Device}, nil
+}
+
+func (a *MTLSAuthenticator) chainVerified(sum [32]byte, now time.Time) bool {
+	a.verifiedMu.Lock()
+	defer a.verifiedMu.Unlock()
+	v, ok := a.verified[sum]
+	return ok && !now.Before(v.notBefore) && now.Before(v.notAfter)
+}
+
+// rememberChain caches the narrowest validity window of any verified chain,
+// so an expiring intermediate or root still forces a fresh verification.
+func (a *MTLSAuthenticator) rememberChain(sum [32]byte, chains [][]*x509.Certificate) {
+	if len(chains) == 0 {
+		return
+	}
+	v := validity{}
+	for _, c := range chains[0] {
+		if v.notBefore.IsZero() || c.NotBefore.After(v.notBefore) {
+			v.notBefore = c.NotBefore
+		}
+		if v.notAfter.IsZero() || c.NotAfter.Before(v.notAfter) {
+			v.notAfter = c.NotAfter
+		}
+	}
+	a.verifiedMu.Lock()
+	defer a.verifiedMu.Unlock()
+	if a.verified == nil || len(a.verified) >= maxVerified {
+		a.verified = map[[32]byte]validity{}
+	}
+	a.verified[sum] = v
 }
 
 // AuthorizedDevices is a safe aggregate for operational visibility, never an

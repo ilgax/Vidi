@@ -358,6 +358,20 @@ Provisioning (all prerequisites, none of them a rollout gate):
    monitoring should use `https://<panel>/api/health/students`, which fails
    when the database, Relay readiness, Relay name resolution or DNS filtering
    is down.
+7. Raise the host's UDP buffer limits. One UDP socket carries every iPad's
+   QUIC connection and quic-go wants about 7 MiB of buffer; the kernel default
+   (about 208 KiB) drops packets under load, which slows every connected iPad.
+   The container can't raise this itself (`net.core.*_max` is host-wide):
+
+   ```sh
+   printf 'net.core.rmem_max=7500000\nnet.core.wmem_max=7500000\n' | sudo tee /etc/sysctl.d/90-vidi-relay-udp.conf
+   sudo sysctl --system
+   ```
+
+   Then recreate `relay`. `vidi_relay_udp_receive_buffer_bytes` on `/metrics`
+   should read at least 7340032, and the `relay.udp_buffers_small` log line
+   should be gone. `vidi_relay_capacity_rejected_total` counts flows refused
+   because a device (256) or the server (4096) hit its flow limit.
 
 Deployment accepts the Relay container only when its healthcheck passes both
 `/livez` and `/readyz`; an empty authorized-device snapshot is valid and Relay

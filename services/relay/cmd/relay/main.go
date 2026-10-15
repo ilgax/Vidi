@@ -24,6 +24,7 @@ import (
 	"relay/internal/statefile"
 	"relay/internal/upstream"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -68,6 +69,7 @@ func monitor(dns *upstream.Checker, servers ...*dataplane.Server) http.Handler {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		case "/metrics":
 			w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+			_, _ = fmt.Fprintf(w, "vidi_relay_udp_receive_buffer_bytes %d\nvidi_relay_udp_send_buffer_bytes %d\n", listenerReceiveBuffer.Load(), listenerSendBuffer.Load())
 			if dns != nil {
 				_, _ = fmt.Fprintf(w, "vidi_relay_upstream_dns_ok %d\nvidi_relay_upstream_dns_failures_total %d\n", boolInt(dns.Healthy()), dns.Failures.Load())
 			}
@@ -158,7 +160,8 @@ func startRelay(ctx context.Context, auth *dataplane.MTLSAuthenticator, state *s
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
-	tracker := activity.New(2048, 16384, 32)
+	// Track every flow the dataplane may admit, or busy iPads lose activity rows.
+	tracker := activity.New(dataplane.DefaultConfig().MaxFlows, 16384, 32)
 	var classifier policycache.Classifier
 	if index, err := categorydata.OpenIndex("/app/data/categories.db", "/app/data/manifest.json"); err == nil {
 		classifier = index
@@ -238,6 +241,7 @@ func startRelay(ctx context.Context, auth *dataplane.MTLSAuthenticator, state *s
 		stop()
 		return nil, func() {}, errors.New("relay listener unavailable")
 	}
+	sizeListenerBuffers(listener)
 	workers.Add(1)
 	go func() {
 		defer workers.Done()
@@ -290,6 +294,39 @@ func productionAuth(ctx context.Context, state *statefile.Dir) (*dataplane.MTLSA
 	done := make(chan struct{})
 	go func() { defer close(done); backend.RunAuthorization(worker, pool, auth, state) }()
 	return auth, func() { stop(); <-done; pool.Close() }, nil
+}
+
+// One UDP socket carries every iPad's QUIC connection. quic-go wants about
+// 7 MiB of socket buffer; with the kernel default (about 208 KiB) bursts from
+// several iPads overflow it, packets are dropped and every connected iPad
+// slows down. The container cannot raise the limit itself, so the host needs
+// net.core.rmem_max/wmem_max raised (docs/ios-network-relay.md).
+const desiredListenerBuffer = 7 << 20
+
+var listenerReceiveBuffer, listenerSendBuffer atomic.Int64
+
+func sizeListenerBuffers(listener net.PacketConn) {
+	udp, ok := listener.(*net.UDPConn)
+	if !ok {
+		return
+	}
+	_ = udp.SetReadBuffer(desiredListenerBuffer)
+	_ = udp.SetWriteBuffer(desiredListenerBuffer)
+	raw, err := udp.SyscallConn()
+	if err != nil {
+		return
+	}
+	var receive, send int
+	_ = raw.Control(func(fd uintptr) {
+		// Linux reports double the requested size to account for bookkeeping.
+		receive, _ = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF)
+		send, _ = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_SNDBUF)
+	})
+	listenerReceiveBuffer.Store(int64(receive))
+	listenerSendBuffer.Store(int64(send))
+	if receive < desiredListenerBuffer || send < desiredListenerBuffer {
+		slog.Warn("Relay UDP buffers are too small; raise net.core.rmem_max and wmem_max on the host", "service", "relay", "event_type", "relay.udp_buffers_small", "receive_bytes", receive, "send_bytes", send, "wanted_bytes", desiredListenerBuffer)
+	}
 }
 
 func boolInt(value bool) int {

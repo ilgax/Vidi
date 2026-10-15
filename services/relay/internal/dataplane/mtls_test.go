@@ -230,3 +230,30 @@ func TestMTLSRetainedSnapshotIsUsableButNotReady(t *testing.T) {
 		t.Fatal("expired snapshot must not be usable")
 	}
 }
+
+func TestMTLSVerificationCacheNeverOutlivesAuthorizationOrValidity(t *testing.T) {
+	auth, cert, entry := authFixture(t, nil)
+	r := &http.Request{TLS: &tls.ConnectionState{HandshakeComplete: true, PeerCertificates: []*x509.Certificate{cert.Leaf}}}
+	if _, err := auth.Authenticate(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(cert.Leaf.Raw)
+	if !auth.chainVerified(sum, time.Now()) {
+		t.Fatal("verified chain not cached")
+	}
+	if auth.chainVerified(sum, cert.Leaf.NotAfter) || auth.chainVerified(sum, cert.Leaf.NotBefore.Add(-time.Second)) {
+		t.Fatal("cache used outside the certificate validity")
+	}
+	if err := auth.Replace(nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auth.Authenticate(context.Background(), r); err == nil {
+		t.Fatal("cached chain bypassed revocation")
+	}
+	if err := auth.Replace([]Authorization{entry}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auth.Authenticate(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+}
