@@ -16,7 +16,8 @@ separate dataplane enable switch and no health-only runtime mode.
   stale/rotated/removed identities are rejected; TLS session tickets and 0-RTT
   are disabled.
 - Owns policy evaluation with fail-open/last-known-good behavior, and aggregates
-  connection metadata into Network Activity. DNS activity is never merged in.
+  connection metadata into Network Activity. Core copies Relay hostnames into
+  teachers' DNS activity; Relay never reads DNS logs.
 - Exposes monitoring on TCP `:8090`: `/livez` process liveness, `/readyz`
   dataplane readiness (TLS, authorization freshness, serving state) and
   `/metrics` safe counters. No request data is logged or reflected.

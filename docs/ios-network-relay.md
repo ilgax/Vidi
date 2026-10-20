@@ -265,7 +265,13 @@ TCP/UDP, allow/deny/reason, timestamps and byte/flow totals are aggregated. Auth
 failures have **no claimed device identity**. Library unstructured stream-error
 logs are suppressed; Vidi emits sampled safe diagnostics and unlabelled counters.
 
-Relay activity never unions `dns_logs`. The device page makes Relay the Network
+While Relay carries traffic it resolves website names, so the iPad sends few
+lookups to Vidi DNS. Core (`relay_dns_activity.go`) therefore copies each Relay
+hostname into `dns_logs` and the live feed, at most once per device and site per
+5 minutes and skipped when DNS already logged it, so teachers' DNS activity,
+top sites and charts include Relay iPads. Category blocks carry no categories
+from Relay and show as "other". The copy never updates `last_dns_at` or IP
+telemetry, so the DNS evidence below stays DNS-only. The device page makes Relay the Network
 Activity source when actual rows exist; DNS charts remain explicitly supporting
 diagnostics. Existing DNS history is retained. DNS absence does not fabricate a
 Relay failure: independent DNS/MDM timestamps and 6h/18h windows distinguish likely

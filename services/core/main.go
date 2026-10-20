@@ -157,6 +157,7 @@ func main() {
 	api.StartDeviceOperationNotifications(bgCtx)
 	api.StartRelayReconciler(bgCtx)
 	api.StartRelayGuard(bgCtx)
+	api.StartRelayDNSActivity(bgCtx)
 	api.StartProfileIntegrityRefresh(bgCtx)
 	api.StartAppHistoryRefresh(bgCtx)
 	api.StartDatabaseCapacityMonitor(bgCtx)
