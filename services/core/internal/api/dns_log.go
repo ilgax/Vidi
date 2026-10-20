@@ -582,24 +582,22 @@ func insertDnsLogWithMetadata(
 	var logID int
 	var storedAt time.Time
 	err := dbForContext(ctx).QueryRow(ctx,
+		// The log id is reserved up front: sibling CTEs can't see each other's
+		// rows, so updating the receipt after the insert never matched, every
+		// delivery looked like a duplicate (no live broadcast, no IP telemetry,
+		// no receipt cleanup) and receipts kept log_id 0.
 		`WITH claimed AS (
 		     INSERT INTO dns_log_receipts
 			 (message_id, log_id, device_id, domain, blocked, queried_at, block_reason, block_categories)
-		     VALUES ($1, 0, $2, $3, $4, $5, $6, $7)
+		     VALUES ($1, nextval(pg_get_serial_sequence('dns_logs', 'id')), $2, $3, $4, $5, $6, $7)
 		     ON CONFLICT (message_id) DO NOTHING
-		     RETURNING message_id
+		     RETURNING log_id, queried_at
 		 ), inserted AS (
-			     INSERT INTO dns_logs (device_id, domain, blocked, queried_at, block_reason, block_categories)
-			     SELECT $2, $3, $4, $5, $6, $7 FROM claimed
-		     RETURNING id
-		 ), finalized AS (
-		     UPDATE dns_log_receipts AS receipt
-		     SET log_id = inserted.id
-		     FROM inserted
-		     WHERE receipt.message_id = $1
-		     RETURNING receipt.log_id, receipt.queried_at
+			     INSERT INTO dns_logs (id, device_id, domain, blocked, queried_at, block_reason, block_categories)
+			     SELECT log_id, $2, $3, $4, $5, $6, $7 FROM claimed
+		     RETURNING id, queried_at
 		 )
-		 SELECT log_id, queried_at FROM finalized`,
+		 SELECT id, queried_at FROM inserted`,
 		messageID, deviceID, domain, blocked, queriedAt, nullableBlockReason(blockReason), categoriesJSON,
 	).Scan(&logID, &storedAt)
 	if err == nil {
