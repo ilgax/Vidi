@@ -390,3 +390,47 @@ func waitForAsync(t *testing.T, cond func() bool) {
 	}
 	t.Fatal("async enrichment goroutine did not complete in time")
 }
+
+func TestProcessDnsLogEntry_UnchangedIPSkipsIntelligence(t *testing.T) {
+	deviceID := uuid.New()
+	lookups := 0
+	intelLookupFunc = func(context.Context, string) (*intel.IPInfo, error) {
+		lookups++
+		return nil, nil
+	}
+	defer func() { intelLookupFunc = intel.Lookup }()
+	runDNSIntel = func(work func()) { work() }
+	defer func() { runDNSIntel = SafeGo }()
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT student_id, platform FROM devices") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = uuid.New()
+					return nil
+				}}
+			}
+			if strings.Contains(sql, "WITH claimed AS") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*int) = 42
+					*dest[1].(*time.Time) = time.Now().UTC()
+					return nil
+				}}
+			}
+			return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
+		},
+		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(sql, "UPDATE devices SET last_ip") {
+				return pgconn.NewCommandTag("UPDATE 0"), nil
+			}
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+	}
+	defer func() { db.Pool = nil }()
+	_, err := processDnsLogEntryWithMessageID(context.Background(), DnsLogRequest{DeviceID: deviceID.String(), Domain: "example.com", IP: "176.234.202.218"}, "msg-same-ip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lookups != 0 {
+		t.Fatalf("unchanged IP looked up %d times", lookups)
+	}
+}

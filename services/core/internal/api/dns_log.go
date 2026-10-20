@@ -304,40 +304,47 @@ func processDnsLogEntryWithMessageID(
 	// alter IP telemetry or be mistaken for a network-risk signal.
 	// Android queries to the same names retain normal IP telemetry.
 	if req.IP != "" && !iosPrivateRelayAttempt {
-		if _, err := dbForContext(ctx).Exec(ctx,
-			"UPDATE devices SET last_ip = $1 WHERE id = $2",
+		// Only a changed IP is written and enriched: this runs for every new
+		// DNS log, and each lookup counts against the ipapi.is quota.
+		tag, err := dbForContext(ctx).Exec(ctx,
+			"UPDATE devices SET last_ip = $1 WHERE id = $2 AND last_ip IS DISTINCT FROM $1",
 			req.IP, deviceID,
-		); err != nil {
+		)
+		if err != nil {
 			slog.Error("dns_log: last_ip update failed", "device_id", deviceID, "err", err)
 		}
+		ipChanged := err == nil && tag.RowsAffected() > 0
 
 		// IP telemetry enrichment (async, semaphore-bounded)
 		pool := dbForContext(ctx)
-		select {
-		case ipIntelSem <- struct{}{}:
-			runDNSIntel(func() {
-				defer func() { <-ipIntelSem }()
-				bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				bgCtx = withDBPool(bgCtx, pool)
-				ip := normalizedClientIP(req.IP)
-				if !intel.IsPrivate(ip) {
-					info, err := intelLookupFunc(bgCtx, ip)
-					if err != nil {
-						slog.Error("dns_log: IP lookup failed", "ip", ip, "err", err)
-					}
-					if err == nil && info != nil {
-						if _, dberr := dbForContext(bgCtx).Exec(bgCtx,
-							"UPDATE devices SET last_asn = $1, last_ip_type = $2 WHERE id = $3",
-							info.ASN, info.IPType, deviceID,
-						); dberr != nil {
-							slog.Error("dns_log: ASN update failed", "device_id", deviceID, "err", dberr)
+		// Same IP as before: its ASN was already looked up.
+		if ipChanged {
+			select {
+			case ipIntelSem <- struct{}{}:
+				runDNSIntel(func() {
+					defer func() { <-ipIntelSem }()
+					bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					bgCtx = withDBPool(bgCtx, pool)
+					ip := normalizedClientIP(req.IP)
+					if !intel.IsPrivate(ip) {
+						info, err := intelLookupFunc(bgCtx, ip)
+						if err != nil {
+							slog.Error("dns_log: IP lookup failed", "ip", ip, "err", err)
+						}
+						if err == nil && info != nil {
+							if _, dberr := dbForContext(bgCtx).Exec(bgCtx,
+								"UPDATE devices SET last_asn = $1, last_ip_type = $2 WHERE id = $3",
+								info.ASN, info.IPType, deviceID,
+							); dberr != nil {
+								slog.Error("dns_log: ASN update failed", "device_id", deviceID, "err", dberr)
+							}
 						}
 					}
-				}
-			})
-		default:
-			// Drop lookup if overloaded (graceful degradation)
+				})
+			default:
+				// Drop lookup if overloaded (graceful degradation)
+			}
 		}
 	}
 
