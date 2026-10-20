@@ -652,7 +652,7 @@ func maybeCleanDnsLogReceipts() {
 
 	pool := db.Pool
 	SafeGo(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		if _, err := cleanDnsLogReceipts(ctx, pool); err != nil {
 			slog.Error("dns receipt cleanup failed", "err", err)
@@ -660,10 +660,17 @@ func maybeCleanDnsLogReceipts() {
 	})
 }
 
+// cleanDnsLogReceipts deletes in batches: cleanup never ran before 73398c9,
+// so the first runs after upgrading face a large backlog.
 func cleanDnsLogReceipts(ctx context.Context, pool db.DB) (pgconn.CommandTag, error) {
-	return pool.Exec(ctx,
-		"DELETE FROM dns_log_receipts WHERE created_at < now() - INTERVAL '7 days'",
-	)
+	for {
+		tag, err := pool.Exec(ctx,
+			"DELETE FROM dns_log_receipts WHERE message_id IN (SELECT message_id FROM dns_log_receipts WHERE created_at < now() - INTERVAL '7 days' LIMIT 10000)",
+		)
+		if err != nil || tag.RowsAffected() < 10000 || ctx.Err() != nil {
+			return tag, err
+		}
+	}
 }
 
 func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
