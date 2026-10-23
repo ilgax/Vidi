@@ -20,9 +20,8 @@
         <label class="block text-sm font-medium" :for="`hidden-packages-${deviceId}`">{{ t('dev_controls.hidden_apps') }}</label>
         <textarea :id="`hidden-packages-${deviceId}`" v-model="packages" rows="4" class="input w-full font-mono text-xs" :placeholder="$t('dev_controls.packages_hint')" @input="dirty = true" />
         <p class="text-xs text-slate-500">{{ t('dev_controls.packages_hint') }}</p>
-        <button class="btn-primary" :disabled="!dirty" @click="save">{{ busy ? t('dev_controls.verifying') : t('dev_controls.save') }}</button>
+        <button class="btn-primary" :disabled="!dirty" @click="save">{{ busy ? t('dev_controls.saving') : t('dev_controls.save') }}</button>
       </fieldset>
-      <p class="text-xs text-slate-500">{{ t('dev_controls.elevation_description') }}</p>
       <details v-if="state.actual" class="text-xs text-slate-500">
         <summary class="cursor-pointer">{{ t('dev_controls.actual') }} · {{ state.reported_at ? new Date(state.reported_at).toLocaleString() : '—' }}</summary>
         <dl class="mt-2 grid grid-cols-2 gap-2">
@@ -38,14 +37,13 @@
 import {computed, onMounted, onUnmounted, ref} from 'vue'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
-import {devElevation, devStateStatus, type DevSettings, type DevState} from '../devControls'
+import {devStateStatus, type DevSettings, type DevState} from '../devControls'
 const props = defineProps<{deviceId: string; blocked: boolean}>()
 const {t} = useI18n()
 const state = ref<DevState | null>(null)
 const draft = ref<DevSettings>({dev_mode: false, bypass_blocking: false, stealth_mode: false, hidden_packages: []})
 const toggleKeys = ['dev_mode', 'bypass_blocking', 'stealth_mode'] as const
 const packages = ref(''), dirty = ref(false), busy = ref(false), error = ref('')
-const elevation = devElevation()
 const status = computed(() => state.value ? devStateStatus(state.value) : 'pending')
 // Polling never replaces a draft. CAS rejects a save based on an older revision.
 let draftRevision = 0, timer: ReturnType<typeof setInterval> | undefined
@@ -60,9 +58,8 @@ async function load() {
 async function save() {
   busy.value = true; error.value = ''
   try {
-    const token = await elevation.get()
     const settings = {...draft.value, hidden_packages: [...new Set(packages.value.split(/[\s,]+/).filter(Boolean))].sort()}
-    const result = await api.patch(`/teacher/devices/${props.deviceId}/dev-controls`, {expected_revision: draftRevision, settings}, {headers: {'X-Dev-Control-Elevation': token}})
+    const result = await api.patch(`/teacher/devices/${props.deviceId}/dev-controls`, {expected_revision: draftRevision, settings})
     dirty.value = false; accept(result.data.data)
   } catch (failure: any) {
     const code = failure.response?.data?.error
@@ -71,11 +68,10 @@ async function save() {
       await load()
       error.value = t('dev_controls.stale_revision')
     } else {
-      if (code === 'remote_elevation_expired') elevation.clear()
       error.value = t(code === 'dev_access_blocked' ? 'dev_controls.blocked' : code === 'invalid_hidden_packages' ? 'dev_controls.invalid_packages' : 'dev_controls.save_failed')
     }
   } finally { busy.value = false }
 }
 onMounted(() => { void load(); timer = setInterval(() => { if (!busy.value) void load() }, 10000) })
-onUnmounted(() => { clearInterval(timer); elevation.clear() })
+onUnmounted(() => clearInterval(timer))
 </script>

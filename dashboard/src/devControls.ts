@@ -1,6 +1,3 @@
-import {startAuthentication} from '@simplewebauthn/browser'
-import api from './api'
-
 export interface DevSettings {
   dev_mode: boolean
   bypass_blocking: boolean
@@ -19,37 +16,6 @@ export interface DevState {
 }
 export interface Factor { id: string; legacy: boolean }
 export interface DevPolicy { factors: string[]; available_factors: Factor[] }
-
-// Each mounted controls panel owns its short elevation. Never persist a
-// capability, and discard it when the login changes or the panel closes.
-export function devElevation() {
-  let token = ''
-  let login = ''
-  let expires = 0
-  let generation = 0
-  return {
-    clear() { generation++; token = ''; login = ''; expires = 0 },
-    async get() {
-      const current = localStorage.getItem('token') || ''
-      const attempt = generation
-      const checkCurrent = () => {
-        if (attempt !== generation || current !== (localStorage.getItem('token') || '')) throw new Error('Developer authorization cancelled')
-      }
-      if (token && login === current && Date.now() < expires - 5000) return token
-      const begin = await api.post('/auth/passkey/elevation/begin')
-      const credential = await startAuthentication(begin.data.data.options)
-      checkCurrent()
-      const complete = await api.post('/auth/passkey/elevation/complete', {
-        session_key: begin.data.data.session_key, credential,
-      })
-      checkCurrent()
-      token = complete.data.data.elevation
-      login = localStorage.getItem('token') || ''
-      expires = Date.parse(complete.data.data.expires_at)
-      return token
-    },
-  }
-}
 
 export function devStateStatus(state: DevState): 'pending' | 'synced' | 'error' {
   if (state.apply_error) return 'error'

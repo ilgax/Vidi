@@ -6,7 +6,6 @@ import DevAuthPolicy from './DevAuthPolicy.vue'
 import RemoteDevControls from './RemoteDevControls.vue'
 import en from '../i18n/locales/en.json'
 import api from '../api'
-import {startAuthentication} from '@simplewebauthn/browser'
 vi.mock('../api', () => ({default: {get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn()}}))
 vi.mock('@simplewebauthn/browser', () => ({startAuthentication: vi.fn()}))
 const global = {plugins: [createI18n({legacy: false, locale: 'en', messages: {en}})]}
@@ -68,8 +67,6 @@ it.each(orderedPolicies().map(policy => [policy.join(' → '), policy] as const)
 it('keeps a dirty draft during polling and uses its original revision for conflict detection', async () => {
   vi.useFakeTimers()
   vi.mocked(api.get).mockResolvedValue({data: {data: receipt}})
-  vi.mocked(startAuthentication).mockResolvedValue({} as any)
-  vi.mocked(api.post).mockImplementation(async url => ({data: {data: url.endsWith('begin') ? {options: {}, session_key: 'challenge'} : {elevation: 'scoped', expires_at: new Date(Date.now() + 300000).toISOString()}}}) as any)
   vi.mocked(api.patch).mockRejectedValue({response: {data: {error: 'stale_revision'}}})
   const wrapper = mount(RemoteDevControls, {props: {deviceId: 'tablet', blocked: false}, global})
   await flushPromises()
@@ -81,7 +78,7 @@ it('keeps a dirty draft during polling and uses its original revision for confli
   expect((wrapper.findAll('input')[0]!.element as HTMLInputElement).checked).toBe(true)
   await wrapper.get('.btn-primary').trigger('click')
   await flushPromises()
-  expect(api.patch).toHaveBeenCalledWith('/teacher/devices/tablet/dev-controls', {expected_revision: 42, settings: {...settings, dev_mode: true}}, {headers: {'X-Dev-Control-Elevation': 'scoped'}})
+  expect(api.patch).toHaveBeenCalledWith('/teacher/devices/tablet/dev-controls', {expected_revision: 42, settings: {...settings, dev_mode: true}})
   expect(wrapper.get('[role="alert"]').text()).toBe(en.dev_controls.stale_revision)
   expect((wrapper.findAll('input')[0]!.element as HTMLInputElement).checked).toBe(false)
   await wrapper.setProps({blocked: true})

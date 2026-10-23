@@ -100,23 +100,6 @@ func loadDevState(ctx context.Context, tx pgx.Tx, device uuid.UUID) (devState, e
 	state.Status = state.syncStatus()
 	return state, err
 }
-func devElevation(ctx context.Context, tx pgx.Tx, r *http.Request, actor uuid.UUID) error {
-	token := r.Header.Get("X-Dev-Control-Elevation")
-	if token == "" {
-		return devFail("remote_elevation_required", 403)
-	}
-	var valid bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM dev_control_elevations e JOIN users u ON u.id=e.user_id
- WHERE e.token_hash=$1 AND e.user_id=$2 AND e.purpose='remote_dev_controls' AND e.expires_at>now()
- AND e.login_hash=$3 AND e.auth_version=u.auth_version AND u.is_active AND u.role='dev')`, devHash(token), actor, devHash(r.Header.Get("Authorization"))).Scan(&valid)
-	if err != nil {
-		return err
-	}
-	if !valid {
-		return devFail("remote_elevation_expired", 403)
-	}
-	return nil
-}
 func devPortalSession(ctx context.Context, tx pgx.Tx, r *http.Request, device uuid.UUID) (*uuid.UUID, error) {
 	token := r.Header.Get("X-Dev-Portal-Session")
 	if token == "" {
@@ -176,10 +159,7 @@ func handleDevState(w http.ResponseWriter, r *http.Request, remote bool) error {
 	}
 	if mutation {
 		if remote {
-			if err = devLockActor(ctx, tx, *actor); err != nil {
-				return err
-			}
-			err = devElevation(ctx, tx, r, *actor)
+			err = devLockActor(ctx, tx, *actor)
 		} else {
 			actor, err = devPortalSession(ctx, tx, r, device)
 			if err == nil && actor != nil {

@@ -204,10 +204,8 @@ func TestDeveloperControlsMigratedSchemaProbe(t *testing.T) {
 	require.Equal(t, 403, call("POST", "/transactions/"+txn.ID+"/factors/passkey", `{}`, nil).Code)
 	_, err = pool.Exec(ctx, `UPDATE users SET is_active=true WHERE id=$1`, dev)
 	require.NoError(t, err)
-	// A valid short elevation is bound to this exact login and purpose.
-	_, err = pool.Exec(ctx, `INSERT INTO dev_control_elevations(token_hash,user_id,auth_version,login_hash,expires_at) VALUES($1,$2,0,$3,now()+interval '5 minutes')`, devHash("elevated"), dev, devHash(login))
-	require.NoError(t, err)
-	elevated := map[string]string{"Authorization": login, "X-Dev-Control-Elevation": "elevated"}
+	// A signed-in developer changes remote controls without a passkey step.
+	elevated := auth
 	var state devState
 	devicePath := "/devices/" + device.String()
 	decode(call("GET", devicePath, "", auth), &state)
@@ -217,10 +215,8 @@ func TestDeveloperControlsMigratedSchemaProbe(t *testing.T) {
 		raw, _ := json.Marshal(map[string]any{"expected_revision": revision, "settings": settings})
 		return string(raw)
 	}
-	require.Equal(t, 403, call("PATCH", devicePath, mutation(1), auth).Code)
-	require.Equal(t, 403, call("PATCH", devicePath, mutation(1), map[string]string{"Authorization": jwtFor(teacher), "X-Dev-Control-Elevation": "elevated"}).Code)
+	require.Equal(t, 403, call("PATCH", devicePath, mutation(1), map[string]string{"Authorization": jwtFor(teacher)}).Code)
 	require.Equal(t, 403, call("PATCH", "/state", mutation(1), map[string]string{"X-Dev-Portal-Session": "elevated"}).Code)
-	require.Equal(t, 403, call("PATCH", devicePath, mutation(1), map[string]string{"Authorization": login, "X-Dev-Control-Elevation": portal}).Code)
 	decode(call("PATCH", devicePath, mutation(1), elevated), &state)
 	require.Equal(t, int64(2), state.Revision)
 	require.Equal(t, "pending", state.Status)
@@ -258,12 +254,6 @@ func TestDeveloperControlsMigratedSchemaProbe(t *testing.T) {
 		counts[code]++
 	}
 	require.Equal(t, map[int]int{200: 1, 409: 1}, counts)
-	_, err = pool.Exec(ctx, `UPDATE dev_control_elevations SET expires_at=now()-interval '1 second'`)
-	require.NoError(t, err)
-	require.Equal(t, 403, call("PATCH", devicePath, mutation(6), elevated).Code)
-	// Keep valid remote authorization so block denial cannot be mistaken for expiry.
-	_, err = pool.Exec(ctx, `UPDATE dev_control_elevations SET expires_at=now()+interval '5 minutes'`)
-	require.NoError(t, err)
 	var beforeBlock, afterBlock []byte
 	require.NoError(t, pool.QueryRow(ctx, `SELECT to_jsonb(s) FROM dev_device_state s WHERE device_id=$1`, device).Scan(&beforeBlock))
 	var auditBefore, auditAfter int
