@@ -5,7 +5,7 @@
 - RPO: one snapshot every twelve hours at `00:15` and `12:15` UTC.
 - RTO: replacement-VM recovery target is four hours.
 - Scope: one PostgreSQL 16 physical base backup contains the complete cluster, including the application and NanoMDM databases at one consistent recovery point.
-- Retention: every snapshot goes to `prod/rolling/...`; the first successful snapshot each calendar month is also copied to `prod/monthly/...`.
+- Retention: every snapshot goes to `prod/rolling/...`; the first successful snapshot each calendar month is also copied to `prod/monthly/...`. R2 lifecycle deletes rolling snapshots after 7 days and monthly ones after 92 days.
 - Confidentiality: production has only `BACKUP_AGE_RECIPIENT`; the age identity exists only on the verifier and one offline recovery location.
 - Authenticity: production signs each encrypted object with `/etc/vidi/backup-signing.key`. Verifier and recovery hosts hold only `/etc/vidi/backup-signing.pub` and verify the detached `.minisig` object before decryption.
 - Server-side retention: configure R2 bucket locks and lifecycle outside production with `scripts/configure-r2-retention.sh`.

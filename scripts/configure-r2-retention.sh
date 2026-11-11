@@ -33,8 +33,8 @@ trap 'rm -rf -- "$work"' EXIT
 
 jq --null-input --arg rolling "$prefix/rolling/" --arg monthly "$prefix/monthly/" '{
   rules: [
-    {id:"vidi-rolling-lock-30d",enabled:true,prefix:$rolling,condition:{type:"Age",maxAgeSeconds:2592000}},
-    {id:"vidi-monthly-lock-366d",enabled:true,prefix:$monthly,condition:{type:"Age",maxAgeSeconds:31622400}}
+    {id:"vidi-rolling-lock-6d",enabled:true,prefix:$rolling,condition:{type:"Age",maxAgeSeconds:518400}},
+    {id:"vidi-monthly-lock-90d",enabled:true,prefix:$monthly,condition:{type:"Age",maxAgeSeconds:7776000}}
   ]
 }' > "$work/locks.json"
 
@@ -48,8 +48,8 @@ jq --exit-status '.success == true' "$work/lock-response.json" >/dev/null
 
 jq --null-input --arg rolling "$prefix/rolling/" --arg monthly "$prefix/monthly/" --arg all "$prefix/" '{
   Rules: [
-    {ID:"vidi-rolling-expire-31d",Status:"Enabled",Filter:{Prefix:$rolling},Expiration:{Days:31}},
-    {ID:"vidi-monthly-expire-370d",Status:"Enabled",Filter:{Prefix:$monthly},Expiration:{Days:370}},
+    {ID:"vidi-rolling-expire-7d",Status:"Enabled",Filter:{Prefix:$rolling},Expiration:{Days:7}},
+    {ID:"vidi-monthly-expire-92d",Status:"Enabled",Filter:{Prefix:$monthly},Expiration:{Days:92}},
     {ID:"vidi-abort-incomplete-1d",Status:"Enabled",Filter:{Prefix:$all},AbortIncompleteMultipartUpload:{DaysAfterInitiation:1}}
   ]
 }' > "$work/lifecycle.json"
@@ -65,12 +65,12 @@ curl --fail-with-body --silent --show-error \
     --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
     "$lock_url" > "$work/verified-locks.json"
 jq --exit-status \
-    '.success == true and (.result.rules | any(.id == "vidi-rolling-lock-30d")) and (.result.rules | any(.id == "vidi-monthly-lock-366d"))' \
+    '.success == true and (.result.rules | any(.id == "vidi-rolling-lock-6d")) and (.result.rules | any(.id == "vidi-monthly-lock-90d"))' \
     "$work/verified-locks.json" >/dev/null
 aws --endpoint-url "$R2_ENDPOINT" s3api get-bucket-lifecycle-configuration \
     --bucket "$R2_BUCKET_NAME" > "$work/verified-lifecycle.json"
 jq --exit-status \
-    '(.Rules | any(.ID == "vidi-rolling-expire-31d")) and (.Rules | any(.ID == "vidi-monthly-expire-370d")) and (.Rules | any(.ID == "vidi-abort-incomplete-1d"))' \
+    '(.Rules | any(.ID == "vidi-rolling-expire-7d")) and (.Rules | any(.ID == "vidi-monthly-expire-92d")) and (.Rules | any(.ID == "vidi-abort-incomplete-1d"))' \
     "$work/verified-lifecycle.json" >/dev/null
 
 printf 'R2 backup locks and lifecycle verified for %s/%s\n' "$R2_BUCKET_NAME" "$prefix"

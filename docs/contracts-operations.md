@@ -16,7 +16,7 @@ V28: Physical restore materializes the complete cluster only into an empty targe
 
 V29: Weekly isolated verifier authenticates + decrypts a snapshot, verifies the PostgreSQL backup manifest, boots the restored whole cluster, checks both databases/schemas/data/FKs, and uses read-only R2 credentials.
 
-V30: R2 rolling lock/lifecycle = 30d/31d; monthly = 366d/370d; incomplete multipart = 1d.
+V30: R2 rolling lock/lifecycle = 6d/7d; monthly = 90d/92d; incomplete multipart = 1d.
 
 V31: Persistent systemd timer runs at 00:15 and 12:15 UTC, prevents overlap and bounds a run to 1h. Backup health uses an eighteen-hour freshness window; see [backup and recovery](backup-recovery.md).
 
