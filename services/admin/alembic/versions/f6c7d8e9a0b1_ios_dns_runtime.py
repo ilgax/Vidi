@@ -22,7 +22,7 @@ def upgrade():
         "payload_scope": "System",
         "dns_protocol": "HTTPS",
         "include_server_url": True,
-        "server_addresses": ["192.0.2.10"],
+        "server_addresses": None,
         "include_identity": True,
         "on_demand_action": "Connect",
         "supplemental_match_domains": None,

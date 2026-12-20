@@ -65,8 +65,8 @@ See [DNS v2](dns-v2.md) for the exact rollout, public hostname provisioning, sec
 
 Alembic revision `f6c7d8e9a0b1` follows `f5b6c7d8e9a0` and:
 
-- Seeds `system_settings.ios_dns_payload` with the existing production options:
-  System, HTTPS, managed URL, `192.0.2.10`, Vidi identity, and Connect.
+- Seeds `system_settings.ios_dns_payload` with portable defaults:
+  System, HTTPS, managed URL, no fixed server addresses, Vidi identity, and Connect.
 - Adds token platform, DNS snapshot, and default/custom/legacy source metadata.
   A database trigger prevents later changes to these fields while permitting
   identity reservation, token expiration, and consumption.

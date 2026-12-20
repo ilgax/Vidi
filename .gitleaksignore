@@ -1,0 +1,19 @@
+# Reviewed historical fixtures, placeholders and WebSocket handshake examples.
+14db71df550f9252c7b1877c9580d6fc0a7e87d1:.github/workflows/release.yml:generic-api-key:421
+14db71df550f9252c7b1877c9580d6fc0a7e87d1:services/admin/tests/test_deployment_security.py:generic-api-key:433
+7d376b4c12c43d172f7be02a883e7e244f4dff2e:services/dns/update_restriction_test.go:generic-api-key:18
+87e583ff6bce0e6e25151f4bc11b818cac14e499:services/core/internal/api/teacher_ios_dns_diagnostic_test.go:generic-api-key:55
+906987cf1793aab99382ca389faa3e6059fbd358:services/core/internal/api/t63_contract_test.go:generic-api-key:424
+ab250d2757b30d393c2e381465ce6ddb1b1e9328:docs/vidi_technical_docs.md:curl-auth-user:117
+af5f7a0748a892c80f3e4f227aa8a4fcdd2edd6f:services/dns/doh_auth_http_test.go:generic-api-key:107
+af5f7a0748a892c80f3e4f227aa8a4fcdd2edd6f:services/dns/doh_auth_http_test.go:generic-api-key:122
+af5f7a0748a892c80f3e4f227aa8a4fcdd2edd6f:services/dns/doh_auth_http_test.go:generic-api-key:141
+af5f7a0748a892c80f3e4f227aa8a4fcdd2edd6f:services/dns/doh_auth_http_test.go:generic-api-key:177
+af5f7a0748a892c80f3e4f227aa8a4fcdd2edd6f:services/dns/doh_auth_http_test.go:generic-api-key:195
+af5f7a0748a892c80f3e4f227aa8a4fcdd2edd6f:services/dns/doh_auth_http_test.go:generic-api-key:67
+af5f7a0748a892c80f3e4f227aa8a4fcdd2edd6f:services/dns/doh_auth_http_test.go:generic-api-key:79
+af5f7a0748a892c80f3e4f227aa8a4fcdd2edd6f:services/dns/doh_auth_http_test.go:generic-api-key:91
+c749af16a06b570f3269d4e53a12d07301378804:services/core/internal/api/device_operations_postgres_test.go:generic-api-key:399
+f87cbfb62de059bf8664c8a9824d70be35a07e12:docs/dev-operations-plan.md:generic-api-key:695
+f87cbfb62de059bf8664c8a9824d70be35a07e12:scripts/tests/operations-logs-rehearsal.py:private-key:50
+f87cbfb62de059bf8664c8a9824d70be35a07e12:services/operations/tests/test_log_capture.py:private-key:128

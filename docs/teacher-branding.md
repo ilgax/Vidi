@@ -28,6 +28,12 @@ key actually changes.
 
 ### Adding a teacher's icon
 
+The bundled `school` alias uses generic artwork. To customize a private build,
+replace `android/app/src/main/res/drawable-nodpi/launcher_school.jpg` during
+packaging and set the teacher’s launcher key to `school`. Before upgrading a
+device with a retired alias, reset its icon to the default on the previous
+version so the launcher entry stays visible.
+
 Pick a key of lowercase letters, digits and underscores, for example
 `ada_lovelace`, then add:
 

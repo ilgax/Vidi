@@ -11,7 +11,7 @@
       <p v-if="!modelValue.include_server_url" class="text-xs text-amber-700 dark:text-amber-300">{{ copy.urlHelp }}</p>
     </div>
     <div class="space-y-2">
-      <label class="flex items-center gap-2 text-sm"><input type="checkbox" data-dns="addresses" :checked="modelValue.server_addresses !== null" @change="set('server_addresses', checked($event) ? ['192.0.2.10'] : null)" />ServerAddresses · {{ copy.include }}</label>
+      <label class="flex items-center gap-2 text-sm"><input type="checkbox" data-dns="addresses" :checked="modelValue.server_addresses !== null" @change="set('server_addresses', checked($event) ? [] : null)" />ServerAddresses · {{ copy.include }}</label>
       <input v-if="modelValue.server_addresses !== null" :aria-label="dnsKeys.addresses" class="input" required :placeholder="copy.list" :value="modelValue.server_addresses.join(', ')" @input="set('server_addresses', list($event))" />
     </div>
     <div class="space-y-1">

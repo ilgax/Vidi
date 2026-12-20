@@ -61,7 +61,7 @@ async def test_ios_dns_migration_and_frozen_tokens(lifecycle_db, monkeypatch):
     ).one()
     assert legacy.target_platform is None
     assert legacy.ios_dns_source == "legacy"
-    assert legacy.ios_dns_config["server_addresses"] == ["192.0.2.10"]
+    assert legacy.ios_dns_config["server_addresses"] is None
     assert (
         legacy.ios_dns_config["server_url"]
         == "https://migration.example.test/dns-query"
@@ -100,7 +100,7 @@ async def test_ios_dns_migration_and_frozen_tokens(lifecycle_db, monkeypatch):
     first = await issue("ios")
     android = await issue("android")
     assert android.ios_dns_config is None
-    assert first.ios_dns_config.server_addresses == ["192.0.2.10"]
+    assert first.ios_dns_config.server_addresses is None
     revised = IOSDNSConfig(
         server_addresses=None, on_demand_action=None, allow_failover=False
     )

@@ -137,7 +137,7 @@ previews contain `/{device_id}/[REDACTED]`; diagnostic overrides are developer-o
    `IOS_DNS_V2_ENABLED=false`. The legacy mTLS DNS route stays on the MDM hostname
    for already installed profiles. Do not remove it until those devices retire.
    Keep schema additions on rollback; removing them breaks this Core version.
-2. Provision public DNS: **A `dns.umitylmz.com` -> `192.0.2.10`**, TTL 300,
+2. Provision public DNS: **A `dns.umitylmz.com` -> your deployment’s public IPv4 address**, TTL 300,
    DNS-only (Cloudflare grey cloud). Add AAAA only when the server has a verified,
    routed IPv6 address and HTTPS is reachable over IPv6. No unverified AAAA.
    Set `DNS_PUBLIC_HOST=dns.umitylmz.com` and
