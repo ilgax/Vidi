@@ -1146,10 +1146,10 @@ def test_backup_systemd_schedule_is_bounded_persistent_and_serialized():
 def test_r2_retention_policy_matches_recovery_contract():
     policy = R2_POLICY_SCRIPT.read_text(encoding="utf-8")
 
-    assert "maxAgeSeconds:2592000" in policy
-    assert "maxAgeSeconds:31622400" in policy
-    assert "Expiration:{Days:31}" in policy
-    assert "Expiration:{Days:370}" in policy
+    assert "maxAgeSeconds:518400" in policy
+    assert "maxAgeSeconds:7776000" in policy
+    assert "Expiration:{Days:7}" in policy
+    assert "Expiration:{Days:92}" in policy
     assert "DaysAfterInitiation:1" in policy
     assert "R2_CONFIG_ACCESS_KEY_ID" in policy
     assert "CLOUDFLARE_API_TOKEN" in policy
